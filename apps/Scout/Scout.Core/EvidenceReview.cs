@@ -76,7 +76,12 @@ public sealed record EvidenceReview(string Assessment,string Suggestion,IReadOnl
     string.Join(" / ",titleHint.Array("episodes").Select(e=>e.Text("title")))+"\nThe filename proposes a candidate only; dialogue verification is required. AI-off runs retain this hint without calling a model."));
    if(row["title_verification_attempt"] is {} titleAttempt)sections.Add(new("Title verification",titleAttempt.Text("reason")));
    var reasoning=row["reasoning"];
-   if(reasoning?["title_verification"]!=null)sections.Add(new("Focused guide check","The model checked the proposed guide statements against complete original dialogue, without seeing the filename or episode title. Whole-catalog identification was skipped; collection checks still apply."));
+   if(reasoning?["catalog_identity"] is {} identity)sections.Add(new("Episode identity comparison",identity.Array("candidate_ids").Count>0?
+    "Complete original dialogue was compared with the full catalog without the filename, proposed identity or episode titles. The selected identity still requires independent guide and recording-coverage audits.":
+    "The available descriptions did not establish a unique episode identity. A generic plot fit is insufficient; no episode was assigned."));
+   if(reasoning?["title_verification"]!=null)sections.Add(new("Focused guide check",reasoning["catalog_identity"]==null?
+    "Legacy title check: the proposed guide was checked against dialogue without comparing episode identities across the full catalog. Reanalysis is needed for the current identity check.":
+    "The filename proposed a candidate only. Acceptance requires agreement with the independent catalog comparison and complete-dialogue evidence audits; collection checks still apply."));
    if(reasoning?["grounded_verification"] is JsonObject auditScope&&auditScope.ContainsKey("full_dialogue")) {
     sections.Add(new("Dialogue examined",auditScope.Bool("full_dialogue")?"Complete original dialogue.":$"Selected original passages: {auditScope.Int("included_blocks")} of {auditScope.Int("total_blocks")} blocks. Unseen passages were not verified; this remains a model-supported suggestion."));
     if(auditScope.Text("fallback_reason")!="")sections.Add(new("Full-dialogue fallback",auditScope.Text("fallback_reason")));

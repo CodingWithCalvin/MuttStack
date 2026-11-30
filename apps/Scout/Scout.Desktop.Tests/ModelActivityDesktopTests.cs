@@ -44,6 +44,8 @@ static class ModelActivityDesktopTests
                 var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image)); using var file = File.Create(Path.Combine(render, "scout-model-activity.png")); encoder.Save(file);
                 activityLog.Text = log;
             }
+            progress.Report(new(3, "Verifying guide evidence · pass 1/2", "Example.mkv", "Model response received", TimeSpan.FromSeconds(80), Timing: new(50, 25, 900, 1000, 100, 20))); Pump();
+            Check(C<TextBlock>("ModelActivityDetail").Text.Contains("input 50.0s") && C<TextBlock>("ModelActivityDetail").Text.Contains("answer 25.0s") && C<ActivityLogView>("ActivityLog").Text.Contains("reused 900/1,000 input tokens"), "Completed model requests show and log input time, answer time and cache reuse");
             var pause = new ScoutPause(); pause.Request(); Set("pauseRequest", pause); C<TextBlock>("Status").Text = "Pause requested";
             progress.Report(new(3, "Verifying guide evidence", "file.mkv", "Generating response · 8 tokens generated", TimeSpan.FromSeconds(70), true)); Pump();
             Check(C<TextBlock>("Status").Text == "Pause requested" && C<TextBlock>("ModelActivityDetail").Text.Contains("Generating response"), "Model progress preserves the pending pause acknowledgment");
@@ -51,5 +53,14 @@ static class ModelActivityDesktopTests
             progress.Report(new(3, "old request", "old file", "late update", TimeSpan.Zero, true)); Pump();
             Check(C<Border>("ModelActivityPanel").Visibility == Visibility.Collapsed && C<TextBlock>("Status").Text == "Matching complete", "Late model updates cannot overwrite a finished run or reopen its activity panel");
         } finally { Set("operation", null); Set("pauseRequest", null); Call("SetBusy", false); }
+        var preferences = (SettingsStore)typeof(MainWindow).GetField("settingsStore", flags)!.GetValue(window)!;
+        var saved = preferences.Load(); var originalCacheSetting = saved.FullDialogueCacheOnGpu;
+        try {
+            saved.FullDialogueCacheOnGpu = true; preferences.Save(saved); Call("LoadSettings");
+            var selected = (AppSettings)Call("ReadSettingsControls")!;
+            Check(C<CheckBox>("FullGpuCacheEntry").IsChecked == true && selected.FullDialogueCacheOnGpu, "GPU dialogue-cache preference restores and survives reading the settings controls");
+            C<CheckBox>("FullGpuCacheEntry").IsChecked = false;
+            Check(!((AppSettings)Call("ReadSettingsControls")!).FullDialogueCacheOnGpu, "GPU dialogue-cache preference can be turned off without altering verification options");
+        } finally { saved.FullDialogueCacheOnGpu = originalCacheSetting; preferences.Save(saved); Call("LoadSettings"); }
     }
 }

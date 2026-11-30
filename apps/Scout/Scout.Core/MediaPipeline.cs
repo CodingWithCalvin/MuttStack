@@ -250,17 +250,21 @@ public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IE
                         var titleKey=TitleCandidates.Signature(titleCandidate,cues,episodes,matcher,settings.Model,settings.Endpoint,generation);
                         var titleCache=Path.Combine(cache,"title-candidates",titleKey+".json");
                         JsonObject? audit=null;
-                        if(ScoutStorage.Exists(titleCache))try {audit=Data.Read(titleCache);TitleCandidates.Accepted(audit,titleCandidate,cues);}
+                        if(ScoutStorage.Exists(titleCache))try {audit=Data.Read(titleCache);if(!CatalogIdentity.Valid(audit["catalog_identity"],episodes,cues))audit=null;}
                         catch(Exception ex) when(ex is IOException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException){audit=null;}
                         try {
                             if(audit==null) {
-                                progress.Report("Verifying title candidate against complete dialogue: "+string.Join(" / ",titleCandidate.Episodes.Select(e=>e.Code+" — "+e.Title))+"…");
-                                audit=await matcher.VerifyTitleCandidateAsync(cues,titleCandidate,settings.Model,settings.Endpoint,ct);
+                                progress.Report("Comparing the full catalog before verifying title candidate: "+string.Join(" / ",titleCandidate.Episodes.Select(e=>e.Code+" — "+e.Title))+"…");
+                                audit=await matcher.VerifyTitleCandidateAsync(cues,titleCandidate,episodes,settings.Model,settings.Endpoint,ct);
                                 Data.Save(titleCache,audit);
                             }else progress.Report("Reusing exact-input title verification.");
-                            bool accepted=TitleCandidates.Accepted(audit,titleCandidate,cues);
-                            row["title_verification_attempt"]=new JsonObject{["accepted"]=accepted,["result"]=audit.DeepClone(),["reason"]=accepted?"Complete dialogue supports the proposed episode title(s).":"Title verification did not establish the complete proposed recording; full identification is still needed."};
+                            bool accepted=TitleCandidates.Accepted(audit,titleCandidate,cues,episodes);
+                            row["title_verification_attempt"]=new JsonObject{["accepted"]=accepted,["result"]=audit.DeepClone(),["reason"]=accepted?"Independent full-catalog comparison and complete-dialogue audits support the proposed episode identity.":audit.Text("summary","Title verification did not establish the complete proposed recording; full identification is still needed.")};
                             if(accepted)result=audit;
+                            else if(CatalogIdentity.Valid(audit["catalog_identity"],episodes,cues)&&audit["catalog_identity"].Array("candidate_ids").Count==0) {
+                                result=audit;
+                                progress.Report("Episode identity remains ambiguous across the catalog. A generic plot fit cannot establish a match; held for review.");
+                            }
                             else if(audit.Bool("coverage_review_only")) {
                                 result=audit;
                                 row["title_verification_attempt"]!["reason"]="Story identified; complete multipart coverage needs review. Skipping a redundant full-catalog search.";
@@ -275,7 +279,15 @@ public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IE
                 if(result==null) {
                     row["matching_method"]="reasoning";row.Remove("reasoning");row["candidates"]=new JsonArray();
                     if(ScoutStorage.Exists(cachePath)){result=Data.Read(cachePath);progress.Report("Reusing exact-input model result.");}
-                    else{progress.Report("Reading full dialogue and independently verifying guide evidence…");result=issues?await matcher.ReevaluateConflictAsync(cues,episodes,settings.Model,settings.Endpoint,ct):await matcher.IdentifyAsync(cues,episodes,settings.Model,settings.Endpoint,ct);Data.Save(cachePath,result);}
+                    else {
+                        var identity=row["title_verification_attempt"]?["result"]?["catalog_identity"] as JsonObject;
+                        if(identity is not null&&row["title_verification_attempt"]?["result"]?["grounded_verification"]==null&&
+                            CatalogIdentity.Valid(identity,episodes,cues)&&identity.Array("candidate_ids").Count>0) {
+                            progress.Report("The catalog comparison identified a different candidate. Verifying it against complete dialogue without repeating the search…");
+                            result=await matcher.VerifyCatalogIdentityAsync(cues,episodes,identity,settings.Model,settings.Endpoint,ct);
+                        }else {progress.Report("Reading full dialogue and independently verifying guide evidence…");result=issues?await matcher.ReevaluateConflictAsync(cues,episodes,settings.Model,settings.Endpoint,ct):await matcher.IdentifyAsync(cues,episodes,settings.Model,settings.Endpoint,ct);}
+                        Data.Save(cachePath,result);
+                    }
                 }
                 // Cached subtitle results still belong to their cache document.
                 row["reasoning"]=result.DeepClone();

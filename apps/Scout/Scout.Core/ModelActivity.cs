@@ -4,10 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace Scout.Core;
 
-public sealed record ModelActivity(int Request, string Purpose, string Source, string State, TimeSpan Elapsed, bool IsHeartbeat = false)
+public sealed record ModelActivity(int Request, string Purpose, string Source, string State, TimeSpan Elapsed, bool IsHeartbeat = false, ModelRequestTiming? Timing = null)
 {
     public string Heading => $"AI request {Request} · {Purpose}";
-    public string Detail => $"{State} · {Elapsed.TotalSeconds:0}s elapsed";
+    public string Detail => $"{State} · {Elapsed.TotalSeconds:0}s elapsed" + (Timing?.Detail is { Length: > 0 } detail ? " · " + detail : "");
 }
 
 // Status never changes the model request, its timeout, or its result. Only the
@@ -38,10 +38,10 @@ internal sealed class ModelRequestActivity : IAsyncDisposable
         monitor = progress == null ? Task.CompletedTask : MonitorAsync(new Uri(endpoint.GetLeftPart(UriPartial.Authority) + "/slots"), interval ?? TimeSpan.FromSeconds(5));
     }
 
-    void Report(string state, bool heartbeat = false)
+    void Report(string state, bool heartbeat = false, ModelRequestTiming? timing = null)
     {
         // An observer failure must not interrupt inference or replace its outcome.
-        try { progress?.Report(new(request, purpose, source, state, clock.Elapsed, heartbeat)); } catch (Exception) { }
+        try { progress?.Report(new(request, purpose, source, state, clock.Elapsed, heartbeat, timing)); } catch (Exception) { }
     }
 
     async Task MonitorAsync(Uri slots, TimeSpan interval)
@@ -80,10 +80,10 @@ internal sealed class ModelRequestActivity : IAsyncDisposable
         return read < 0 ? null : $"Reading model input · {read:N0} tokens processed";
     }
 
-    internal async Task FinishAsync(string state)
+    internal async Task FinishAsync(string state, ModelRequestTiming? timing = null)
     {
         if (finished) return;
-        finished = true; stop.Cancel(); await monitor.ConfigureAwait(false); Report(state);
+        finished = true; stop.Cancel(); await monitor.ConfigureAwait(false); Report(state, timing: timing);
     }
     public async ValueTask DisposeAsync()
     {

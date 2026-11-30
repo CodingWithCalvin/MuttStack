@@ -94,6 +94,43 @@ static class ModelActivityTests
             var model = new ModelTransport(http, new(), activity: new Observer<ModelActivity>(_ => throw new IOException("UI observer unavailable")));
             Check(model.CompleteAsync("m", "http://127.0.0.1/v1/chat/completions", "p", new(), new JsonObject(), default).GetAwaiter().GetResult().Bool("ok"));
         });
+        test("Managed completion exposes timings and cache reuse without changing the request or decision", () => {
+            var updates = new List<ModelActivity>(); var bodies = new List<string>();
+            using var http = new HttpClient(new Handler(async (request, ct) => {
+                bodies.Add(await request.Content!.ReadAsStringAsync(ct));
+                var response = JsonNode.Parse(await Result().Content.ReadAsStringAsync(ct))!;
+                response["timings"] = new JsonObject { ["prompt_ms"] = 1200.5, ["predicted_ms"] = 3000, ["prompt_n"] = 4, ["cache_n"] = 8, ["predicted_n"] = 3, ["private"] = "secret dialogue" };
+                return new(HttpStatusCode.OK) { Content = new StringContent(response.ToJsonString()) };
+            }));
+            foreach (var observer in new IProgress<ModelActivity>?[] { new Observer<ModelActivity>(updates.Add), null }) {
+                var model = new ModelTransport(http, new() { Provider = "managed" }, activity: observer);
+                Check(model.CompleteAsync("m", "http://127.0.0.1:12345/v1/chat/completions", "private prompt", new(), new JsonObject(), default).GetAwaiter().GetResult().Bool("ok"));
+                Check(model.Usage is { Requests: 1, InputTokens: 12, OutputTokens: 3 });
+            }
+            Check(bodies.Count == 2 && bodies[0] == bodies[1] && updates.Count == 2);
+            Check(updates[0].Timing == null && updates[^1].State == "Model response received");
+            Check(updates[^1].Timing is { InputSeconds: 1.2005, GenerationSeconds: 3, CachedInputTokens: 8, InputTokens: 12, ProcessedInputTokens: 4, OutputTokens: 3 });
+            Check(updates[^1].Detail.Contains("reused 8/12 input tokens") && !JsonSerializer.Serialize(updates).Contains("private") && !JsonSerializer.Serialize(updates).Contains("secret"));
+        });
+        test("Optional runtime timings tolerate absent malformed overflowing and inconsistent counters", () => {
+            foreach (var json in new[] { "{}", "[]", "{\"timings\":\"private\",\"usage\":[]}", "{\"timings\":{\"prompt_ms\":-1,\"predicted_ms\":1e400,\"cache_n\":-1}}", "{\"timings\":{\"prompt_ms\":[],\"predicted_ms\":\"secret\"},\"usage\":{\"prompt_tokens_details\":\"private\"}}", "{\"usage\":{\"prompt_tokens\":1,\"prompt_tokens_details\":{\"cached_tokens\":2}}}" })
+                Check(ModelRequestTiming.Read(JsonNode.Parse(json)!) == null);
+            var fallback = ModelRequestTiming.Read(JsonNode.Parse("{\"timings\":{\"cache_n\":8,\"prompt_n\":4,\"prompt_ms\":0,\"predicted_ms\":20,\"predicted_n\":3}}")!);
+            Check(fallback is { InputTokens: 12, CachedInputTokens: 8, InputSeconds: 0, GenerationSeconds: .02, OutputTokens: 3 });
+            var overflow = ModelRequestTiming.Read(JsonNode.Parse("{\"timings\":{\"cache_n\":9223372036854775807,\"prompt_n\":1}}")!);
+            Check(overflow?.InputTokens == null);
+        });
+        test("Malformed optional timings cannot break successful managed inference", () => {
+            using var http = new HttpClient(new Handler(async (_, ct) => {
+                var body = JsonNode.Parse(await Result().Content.ReadAsStringAsync(ct))!;
+                body["timings"] = new JsonObject { ["prompt_ms"] = "private", ["predicted_ms"] = new JsonArray(), ["cache_n"] = -1 };
+                return new(HttpStatusCode.OK) { Content = new StringContent(body.ToJsonString()) };
+            }));
+            var updates = new List<ModelActivity>();
+            var model = new ModelTransport(http, new() { Provider = "managed" }, activity: new Observer<ModelActivity>(updates.Add));
+            Check(model.CompleteAsync("m", "http://127.0.0.1:12345/v1/chat/completions", "p", new(), new JsonObject(), default).GetAwaiter().GetResult().Bool("ok"));
+            Check(updates[^1].Timing == null && updates[^1].State == "Model response received");
+        });
     }
     sealed class Observer<T>(Action<T> report) : IProgress<T> { public void Report(T value) => report(value); }
     sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

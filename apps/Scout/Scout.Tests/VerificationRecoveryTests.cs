@@ -18,10 +18,12 @@ static class VerificationRecoveryTests
         r["installments"]=new JsonObject{["c0"]=new JsonArray("s0","s1"),["c1"]=new JsonArray("s2","s3")};return r;
     }
     sealed class Handler(Func<JsonObject,int,JsonObject> reply):HttpMessageHandler {
-        public List<JsonObject> Sources=[];
+        public List<JsonObject> Sources=[];public List<JsonObject> IdentitySources=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
             var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
-            var source=JsonNode.Parse(body["messages"]![1].Text("content"))!.AsObject();Sources.Add(source);
+            var source=JsonNode.Parse(body["messages"]![1].Text("content"))!.AsObject();
+            if(source.Text("comparison_scope")=="full_catalog_identity") {IdentitySources.Add(source);return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=new JsonObject{["unique"]=true,["candidates"]=new JsonArray(source.Array("catalog").Select(e=>(JsonNode?)JsonValue.Create(e.Int("id"))).ToArray())}.ToJsonString()}})}.ToJsonString())};}
+            Sources.Add(source);
             return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=reply(source,Sources.Count).ToJsonString()}})}.ToJsonString())};
         }
     }
@@ -85,12 +87,12 @@ static class VerificationRecoveryTests
         test("Shared-guide verification uses two independent full-dialogue audits",()=>{
             using var handler=new Handler((s,_)=>{Check(s["catalog"]==null&&s["candidates"]!.AsObject().Count==1&&s.Text("dialogue").Contains("Original block b3"));return Shared();});
             using var http=new HttpClient(handler);var candidate=new TitleCandidate("release.mkv",Parts,"fixture");
-            var r=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,candidate,"m",Endpoint).GetAwaiter().GetResult();
-            Check(handler.Sources.Count==2&&TitleCandidates.Accepted(r,candidate,Cues)&&r["grounded_verification"].Int("passes")==2);
+            var r=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,candidate,Parts,"m",Endpoint).GetAwaiter().GetResult();
+            Check(handler.Sources.Count==2&&TitleCandidates.Accepted(r,candidate,Cues,Parts)&&r["grounded_verification"].Int("passes")==2);
         });
         test("Disagreeing shared-guide audits remain unresolved",()=>{
             using var handler=new Handler((_,n)=>Shared(n==1));using var http=new HttpClient(handler);
-            Reject(()=>new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",Parts,"fixture"),"m",Endpoint).GetAwaiter().GetResult());Check(handler.Sources.Count==2);
+            Reject(()=>new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",Parts,"fixture"),Parts,"m",Endpoint).GetAwaiter().GetResult());Check(handler.Sources.Count==2);
         });
         foreach(bool abstain in new[]{false,true})test("An invalid citation gets one focused same-candidate retry: abstain="+abstain,()=>{
             using var handler=new Handler((s,n)=>{
@@ -98,28 +100,28 @@ static class VerificationRecoveryTests
                 if(n==1)r["candidates"]!["c0"]!["statements"]!["g0"]!["evidence"]=new JsonArray("s0");
                 else {Check(s.Text("validation_feedback").Contains("two distinct"));if(abstain){r["recording"]!["kind"]="unresolved";r["recording"]!["candidates"]=new JsonArray();}}
                 return r;
-            });using var http=new HttpClient(handler);var r=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),"m",Endpoint).GetAwaiter().GetResult();
+            });using var http=new HttpClient(handler);var r=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),[Parts[0]],"m",Endpoint).GetAwaiter().GetResult();
             Check(handler.Sources.Count==2&&r.Array("matches").Count==(abstain?0:1)&&r["grounded_verification"]!.Array("raw_audits")[0].Text("error").Length>0);
         });
         test("Invalid recording decisions can abstain without a full catalog search",()=>{
             using var handler=new Handler((s,n)=>{var r=Audit();r["candidates"]!["c0"]!["statements"]!["g0"]!["verdict"]="insufficient_evidence";
                 if(n==2){Check(s.Text("validation_feedback").Length>0);r["recording"]!["kind"]="unresolved";r["recording"]!["candidates"]=new JsonArray();}return r;});
-            using var http=new HttpClient(handler);var r=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),"m",Endpoint).GetAwaiter().GetResult();Check(handler.Sources.Count==2&&r.Array("matches").Count==0);
+            using var http=new HttpClient(handler);var r=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),[Parts[0]],"m",Endpoint).GetAwaiter().GetResult();Check(handler.Sources.Count==2&&r.Array("matches").Count==0);
         });
         test("Repeated invalid evidence stops after one retry and preserves candidates",()=>{
             using var handler=new Handler((_,_)=>{var r=Audit();r["candidates"]!["c0"]!["statements"]!["g0"]!["evidence"]=new JsonArray();return r;});using var http=new HttpClient(handler);
-            try{new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),"m",Endpoint).GetAwaiter().GetResult();throw new Exception("Invalid response accepted");}
+            try{new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),[Parts[0]],"m",Endpoint).GetAwaiter().GetResult();throw new Exception("Invalid response accepted");}
             catch(InvalidDataException ex){Check(handler.Sources.Count==2&&ex.Data["model_candidate_ids"] is string ids&&ids=="[10]"&&JsonNode.Parse((string)ex.Data["model_attempts"]!)!.AsArray().Count==2);}
         });
         test("Focused retries obey the model request budget",()=>{
             using var handler=new Handler((_,n)=>{var r=Audit();if(n>1)r["candidates"]!["c0"]!["statements"]!["g0"]!["evidence"]=new JsonArray();return r;});using var http=new HttpClient(handler);
-            var matcher=new DialogueMatcher(http,new(){MaxRequests=2});matcher.VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),"m",Endpoint).GetAwaiter().GetResult();
-            try{matcher.VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),"m",Endpoint).GetAwaiter().GetResult();throw new Exception("Budget ignored");}
+            var matcher=new DialogueMatcher(http,new(){MaxRequests=4});matcher.VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),[Parts[0]],"m",Endpoint).GetAwaiter().GetResult();
+            try{matcher.VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),[Parts[0]],"m",Endpoint).GetAwaiter().GetResult();throw new Exception("Budget ignored");}
             catch(UsageLimitException){Check(handler.Sources.Count==2);}
         });
         test("Focused retries obey cancellation",()=>{
             using var stop=new CancellationTokenSource();using var handler=new Handler((_,_)=>{stop.Cancel();return Audit();});using var http=new HttpClient(handler);
-            try{new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),"m",Endpoint,stop.Token).GetAwaiter().GetResult();throw new Exception("Cancellation ignored");}
+            try{new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("release",[Parts[0]],"fixture"),[Parts[0]],"m",Endpoint,stop.Token).GetAwaiter().GetResult();throw new Exception("Cancellation ignored");}
             catch(OperationCanceledException){Check(handler.Sources.Count==1);}
         });
     }

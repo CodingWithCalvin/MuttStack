@@ -31,6 +31,7 @@ public sealed class AppSettings
     public int PromptThreads {get;set;}
     [JsonIgnore] public int EffectivePromptThreads=>PromptThreads==0?CpuThreads:PromptThreads;
     public int GpuLayers {get;set;}=0;
+    public bool FullDialogueCacheOnGpu {get;set;}
     // Null preserves the selected model profile default; false explicitly disables thinking.
     public bool? ThinkingEnabled {get;set;}
     public int ContextSize {get;set;}=24576;
@@ -46,10 +47,13 @@ public sealed class AppSettings
         ?ModelDownloads.Profiles.FirstOrDefault(p=>p.Id==DownloadProfile)
         :ModelDownloads.Profiles.FirstOrDefault(p=>p.FileName.Equals(Path.GetFileName(ModelFile),StringComparison.OrdinalIgnoreCase)))?.EnableThinking==true));
     // Gemma's rolling SWA cache cannot reliably roll back to the shared dialogue
-    // prefix after processing the catalog suffix. Retain that state on CPU.
-    [JsonIgnore] public bool ManagedFullSwaCache=>Provider=="managed"&&GpuLayers==0&&
+    // prefix after processing the catalog suffix. Retain that state for either backend.
+    [JsonIgnore] public bool ManagedFullSwaCache=>Provider=="managed"&&(GpuLayers==0||FullDialogueCacheOnGpu)&&
         (string.IsNullOrWhiteSpace(ModelFile)?ModelDownloads.Profiles.FirstOrDefault(p=>p.Id==DownloadProfile):
         ModelDownloads.Profiles.FirstOrDefault(p=>p.FileName.Equals(Path.GetFileName(ModelFile),StringComparison.OrdinalIgnoreCase)))?.FullSwaCache==true;
+    // A full-context Gemma cache can exceed a small GPU's memory on its own.
+    // Keep its original precision in system RAM; GPU layers still accelerate weights.
+    [JsonIgnore] public bool ManagedCacheInSystemMemory=>ManagedFullSwaCache&&GpuLayers>0;
     [JsonIgnore] public int EffectiveContextSize=>ManagedThinking?Math.Max(ContextSize,32768):ContextSize;
     [JsonIgnore] public int EffectiveOutputTokens=>ManagedThinking?Math.Max(MaxOutputTokens,8192):MaxOutputTokens;
     [JsonIgnore] public int EffectiveTimeoutSeconds=>ManagedThinking?Math.Max(RequestTimeoutSeconds,7200):Provider=="managed"&&GpuLayers==0?Math.Max(RequestTimeoutSeconds,1800):RequestTimeoutSeconds;

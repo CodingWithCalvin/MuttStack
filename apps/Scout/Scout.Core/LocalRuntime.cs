@@ -12,6 +12,7 @@ public sealed class LocalRuntime : IAsyncDisposable
    s.ModelFile=await ModelDownloads.DownloadAsync(ModelDownloads.Profiles.Single(p=>p.Id==s.DownloadProfile),s,downloadHttp,progress,ct);
   if(!File.Exists(s.ModelFile))throw new FileNotFoundException("Choose a GGUF model or enable automatic model downloads in Settings.");
   var executable=await RuntimeDownloads.EnsureAsync(s,downloadHttp,progress,ct);
+  if(s.ManagedCacheInSystemMemory)progress.Report($"Using {s.GpuLayers} GPU layers; keeping the full dialogue cache in system RAM for verification reuse.");
   var uri=DialogueMatcher.LocalEndpoint(s.LocalEndpoint);
   using(var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp)) {
    try{socket.Bind(new IPEndPoint(IPAddress.Loopback,uri.Port));}catch(SocketException){throw new IOException("Local port occupied. Use the existing-endpoint mode or choose another port.");}
@@ -40,6 +41,7 @@ public sealed class LocalRuntime : IAsyncDisposable
   s.Validate();
   var args=new List<string>{"-m",s.ModelFile,"--host","127.0.0.1","--port",port.ToString(),"-c",s.EffectiveContextSize.ToString(),"-ngl",s.GpuLayers.ToString(),"-np","1","--cache-prompt","-t",s.CpuThreads.ToString(),"-tb",s.EffectivePromptThreads.ToString(),"--alias",s.LocalModel,"--reasoning",s.ManagedThinking?"on":"off","--reasoning-budget",s.ManagedThinking?"2048":"0","--reasoning-format","deepseek"};
   if(s.ManagedFullSwaCache)args.Add("--swa-full");
+  if(s.ManagedCacheInSystemMemory)args.Add("--no-kv-offload");
   return args;
  }
  public async ValueTask DisposeAsync() {

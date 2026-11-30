@@ -19,9 +19,11 @@ static class WholeWorkTests {
   DialogueMatcher.Validate(result,blocks,episodes??Parts,true,true);return result;
  }
  sealed class Handler(Func<JsonObject,int,JsonObject> reply):HttpMessageHandler {
-  public List<JsonObject> Sources=[];
+  public List<JsonObject> Sources=[];public List<JsonObject> IdentitySources=[];
   protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
-   var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;var source=JsonNode.Parse(body["messages"]![1].Text("content"))!.AsObject();Sources.Add(source);
+   var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;var source=JsonNode.Parse(body["messages"]![1].Text("content"))!.AsObject();
+            if(source.Text("comparison_scope")=="full_catalog_identity") {IdentitySources.Add(source);return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=new JsonObject{["unique"]=true,["candidates"]=new JsonArray(source.Array("catalog").Select(e=>(JsonNode?)JsonValue.Create(e.Int("id"))).ToArray())}.ToJsonString()}})}.ToJsonString())};}
+            Sources.Add(source);
    return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=reply(source,Sources.Count).ToJsonString()}})}.ToJsonString())};
   }
  }
@@ -51,19 +53,19 @@ static class WholeWorkTests {
   test("A model abstention remains unresolved even with double runtime",()=>{
    var result=Expand(Audit(false));Check(result.Array("matches").Count==0&&WholeWorkGrounding.CoverageOnly(result,Parts));
   });
-  foreach(bool complete in new[]{true,false})test("Two complete-work title audits avoid a full catalog search: "+complete,()=>{
+  foreach(bool complete in new[]{true,false})test("Catalog identity comparison precedes two complete-work title audits: "+complete,()=>{
    using var handler=new Handler((source,_)=>{Check(source["catalog"]==null&&source["measured_extent"]!=null&&source.Text("stage_instructions").Contains("Do not split"));return Audit(complete);});
    using var http=new HttpClient(handler);var matcher=new DialogueMatcher(http,new(){UseEvidenceRetrieval=true});var candidate=new TitleCandidate("wrong-provider.S99E01.The.Rescue.mkv",Parts,"title");
    string before=matcher.CacheScope;
    using(matcher.ForRecording(Extent)) {
-    Check(matcher.CacheScope!=before);var result=matcher.VerifyTitleCandidateAsync(Cues,candidate,"m",Endpoint).GetAwaiter().GetResult();
-    Check(handler.Sources.Count==2&&TitleCandidates.Accepted(result,candidate,Cues)==complete&&result.Bool("coverage_review_only")==!complete);
+    Check(matcher.CacheScope!=before);var result=matcher.VerifyTitleCandidateAsync(Cues,candidate,Parts,"m",Endpoint).GetAwaiter().GetResult();
+    Check(handler.Sources.Count==2&&TitleCandidates.Accepted(result,candidate,Cues,Parts)==complete&&result.Bool("coverage_review_only")==!complete);
    }
    Check(matcher.CacheScope==before);
   });
   test("Independent complete-work coverage disagreement cannot assign episodes",()=>{
    using var handler=new Handler((_,n)=>Audit(n==1));using var http=new HttpClient(handler);var matcher=new DialogueMatcher(http);
-   using var scope=matcher.ForRecording(Extent);Reject(()=>matcher.VerifyTitleCandidateAsync(Cues,new("release",Parts,"title"),"m",Endpoint).GetAwaiter().GetResult());Check(handler.Sources.Count==2);
+   using var scope=matcher.ForRecording(Extent);Reject(()=>matcher.VerifyTitleCandidateAsync(Cues,new("release",Parts,"title"),Parts,"m",Endpoint).GetAwaiter().GetResult());Check(handler.Sources.Count==2);
   });
   test("A coverage-only retrieval audit does not restart the entire guide search",()=>{
    using var handler=new Handler((source,n)=>n==1?new JsonObject{["candidates"]=new JsonArray(10,11),["search_more"]=false}:Audit(false));

@@ -98,6 +98,7 @@ public partial class MainWindow
   LoadSpeechSettings();
   ThinkingChoice.SelectedIndex=appSettings.ThinkingEnabled switch {true=>1,false=>2,_=>0};
   ThreadsEntry.Text=appSettings.CpuThreads.ToString();PromptThreadsEntry.Text=appSettings.PromptThreads.ToString();GpuEntry.Text=appSettings.GpuLayers.ToString();ContextEntry.Text=appSettings.ContextSize.ToString();
+  FullGpuCacheEntry.IsChecked=appSettings.FullDialogueCacheOnGpu;
   OutputTokensEntry.Text=appSettings.MaxOutputTokens.ToString();TimeoutEntry.Text=appSettings.RequestTimeoutSeconds.ToString();RequestsEntry.Text=appSettings.MaxRequestsPerRun.ToString();
   AllowDownloadsEntry.IsChecked=appSettings.AllowDownloads;AutoDownloadEntry.IsChecked=appSettings.AutoDownloadMissing;ExperimentalEntry.IsChecked=appSettings.AllowExperimental;
   DownloadProfileChoice.ItemsSource=ModelDownloads.Profiles;DownloadProfileChoice.SelectedItem=ModelDownloads.Profiles.FirstOrDefault(p=>p.Id==appSettings.DownloadProfile)??ModelDownloads.Profiles[0];
@@ -137,6 +138,7 @@ public partial class MainWindow
    AllowDownloads=AllowDownloadsEntry.IsChecked==true,AutoDownloadMissing=AutoDownloadEntry.IsChecked==true,AllowExperimental=ExperimentalEntry.IsChecked==true,
    ThinkingEnabled=SelectedThinking,
    CpuThreads=Number(ThreadsEntry,"Generation threads"),PromptThreads=Number(PromptThreadsEntry,"Prompt threads"),GpuLayers=Number(GpuEntry,"GPU layers"),ContextSize=Number(ContextEntry,"Context tokens"),
+   FullDialogueCacheOnGpu=FullGpuCacheEntry.IsChecked==true,
    MaxOutputTokens=Number(OutputTokensEntry,"Output token limit"),RequestTimeoutSeconds=Number(TimeoutEntry,"Request timeout"),MaxRequestsPerRun=Number(RequestsEntry,"Request limit"),
    Ffmpeg=FfmpegEntry.Text.Trim(),Ffprobe=FfprobeEntry.Text.Trim(),DownloadProfile=(DownloadProfileChoice.SelectedItem as ModelProfile)?.Id??"qwen36-35b"
   };

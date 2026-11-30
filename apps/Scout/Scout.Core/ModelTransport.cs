@@ -91,7 +91,7 @@ public sealed class ModelTransport(HttpClient client,InferenceOptions options,Fu
    content=choice["message"].Text("content");
   }
   var result=JsonNode.Parse(content)?.AsObject()??throw new InvalidDataException("Invalid model JSON.");
-  await status.FinishAsync("Model response received");return result;
+  await status.FinishAsync("Model response received",options.Provider=="managed"?ModelRequestTiming.Read(body):null);return result;
   }catch(OperationCanceledException) when(ct.IsCancellationRequested){await status.FinishAsync("Model request cancelled");throw;}
   catch(ModelRequestTimeoutException){await status.FinishAsync("Model request timed out");throw;}
   catch{await status.FinishAsync("Model request failed");throw;}

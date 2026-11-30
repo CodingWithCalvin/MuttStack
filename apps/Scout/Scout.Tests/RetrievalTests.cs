@@ -255,9 +255,18 @@ static class RetrievalTests
     static void Check(bool value){if(!value)throw new Exception("Retrieval assertion failed.");}
     static void Reject(Action action){try{action();}catch(InvalidDataException){return;}throw new Exception("Expected invalid compact decision to be held.");}
     sealed class Handler(List<JsonObject> replies,HashSet<int>? contextFailures=null):HttpMessageHandler {
-        public List<JsonObject> Requests=[];
+        public List<JsonObject> Requests=[];public List<JsonObject> IdentityRequests=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
-            Requests.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject());
+            var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
+            if(Source(body).Text("comparison_scope")=="full_catalog_identity") {
+                IdentityRequests.Add(body);
+                int count=Math.Max(1,replies[Requests.Count-1]["recording"].Array("candidates").Count);
+                var ids=replies.Take(Requests.Count).Where(r=>r["search_more"]!=null&&!r.Bool("search_more")).Reverse()
+                    .SelectMany(r=>r.Array("candidates").Reverse()).Select(n=>n!.GetValue<int>()).Distinct().Take(count).Reverse().ToArray();
+                var identity=new JsonObject{["unique"]=true,["candidates"]=System.Text.Json.JsonSerializer.SerializeToNode(ids)};
+                return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=identity.ToJsonString()}})}.ToJsonString())};
+            }
+            Requests.Add(body);
             if(contextFailures?.Contains(Requests.Count)==true)return new(HttpStatusCode.BadRequest){Content=new StringContent("""{"error":{"type":"exceed_context_size_error"}}""")};
             return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=Keyed(replies[Requests.Count-1]).ToJsonString()}})}.ToJsonString())};
         }

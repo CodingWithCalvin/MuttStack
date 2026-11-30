@@ -36,7 +36,18 @@ public sealed partial class DialogueMatcher
             await Batch(catalog);
             return found.Count>EpisodeRange.Maximum?await Search(found,true):found;
         }
-        JsonObject Finish(JsonObject result) {
+        async Task<JsonObject> Finish(JsonObject result) {
+            if(result.Text("assessment")=="supported"||result.Bool("coverage_review_only")) {
+                var identity=await CompareCatalogIdentityAsync(cues,catalog,model,endpoint,ct);
+                var ids=result.Array("matches").Select(m=>m.Int("episode_id")).ToArray();
+                if(ids.Length==0&&result.Bool("coverage_review_only"))ids=result["grounded_verification"].Array("candidate_ids").Select(n=>n!.GetValue<int>()).ToArray();
+                if(!CatalogIdentity.Supports(identity,catalog,cues,ids)) {
+                    var previous=result.DeepClone();result=Empty();
+                    result["summary"]="Guide evidence did not establish a unique identity across the full catalog. The proposed match is held for review.";
+                    result["identity_review"]=previous;
+                }
+                result["catalog_identity"]=identity;
+            }
             result["retrieval"]=new JsonObject{["method"]=DialogueEvidence.Revision,["total_blocks"]=blocks.Count,["retrieved_blocks"]=JsonSerializer.SerializeToNode(selection.Blocks),
                 ["shortlist_ids"]=JsonSerializer.SerializeToNode(selection.Episodes.Select(e=>e.Id)),["searches"]=searches.DeepClone(),["full_dialogue_verified"]=result["grounded_verification"].Bool("full_dialogue")};
             result["method"]=Version;result["request_revision"]=RequestRevision;result["model"]=model;result["dialogue_hash"]=CollectionResolver.Hash(JsonSerializer.Serialize(cues,Data.Options));return result;
@@ -45,7 +56,7 @@ public sealed partial class DialogueMatcher
             ["matches"]=new JsonArray(),["candidate_checks"]=new JsonArray(),["alternatives"]=new JsonArray()};
         var proposed=fullSearch?await Broaden():await Search(selection.Episodes,false);bool broadened=fullSearch;
         if(proposed.Count==0&&!broadened){proposed=await Broaden();broadened=true;}
-        if(proposed.Count==0)return Finish(Empty());
+        if(proposed.Count==0)return await Finish(Empty());
         proposed=EpisodeCoverage.SharedGroup(proposed,catalog).ToList();
         var result=await AuditSpansAsync(cues,proposed,model,endpoint,ct,fullSearch?2:proposed.Count>1?2:1,broadened?null:selection);
         if(result.Text("assessment")!="supported"&&!result.Bool("coverage_review_only")&&!broadened) {
@@ -55,7 +66,7 @@ public sealed partial class DialogueMatcher
                 var previous=result.DeepClone();result=await AuditSpansAsync(cues,broader,model,endpoint,ct,broader.Count>1?2:1);result["prior_retrieval_audit"]=previous;
             }
         }
-        return Finish(result);
+        return await Finish(result);
     }
 
     // Keep system and original dialogue first and byte-equivalent across stages.

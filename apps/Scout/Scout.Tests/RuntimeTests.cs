@@ -31,6 +31,20 @@ static class RuntimeTests {
    Assert(File.Exists(exe));Assert(RuntimeDownloads.InstallAsync(archive,target,progress,default).GetAwaiter().GetResult()==exe);
    File.WriteAllText(exe,"tampered");Throws(()=>RuntimeDownloads.InstallAsync(archive,target,progress,default).GetAwaiter().GetResult());
   });
+  test("GPU Gemma retains full precision reusable context in system RAM without changing verification limits",()=>{
+   var s=new AppSettings{Provider="managed",DownloadProfile="gemma4-31b",CpuThreads=10,PromptThreads=24,GpuLayers=14,ThinkingEnabled=false,ContextSize=65536,MaxOutputTokens=8192,FullDialogueCacheOnGpu=true};
+   var store=new SettingsStore(Path.Combine(temp,"gpu-cache-settings"));store.Save(s);s=store.Load();Assert(s.FullDialogueCacheOnGpu);
+   var args=LocalRuntime.Arguments(s,12345).ToList();
+   string Value(string name)=>args[args.IndexOf(name)+1];
+   Assert(s.ManagedFullSwaCache&&s.ManagedCacheInSystemMemory&&args.Contains("--swa-full")&&args.Contains("--no-kv-offload")&&args.Contains("--cache-prompt"));
+   Assert(Value("-t")=="10"&&Value("-tb")=="24"&&Value("-ngl")=="14"&&Value("-c")=="65536"&&Value("--reasoning")=="off");
+   Assert(s.EffectiveOutputTokens==8192&&!s.Inference().AllowExcerptVerification&&!args.Contains("--cache-type-k")&&!args.Contains("--cache-type-v"));
+   s.GpuLayers=0;Assert(s.ManagedFullSwaCache&&!s.ManagedCacheInSystemMemory&&!LocalRuntime.Arguments(s,12345).Contains("--no-kv-offload"));
+   s.GpuLayers=14;s.DownloadProfile="qwen36-35b";Assert(!s.ManagedFullSwaCache&&!s.ManagedCacheInSystemMemory);
+   s.ModelFile=Path.Combine(temp,"gemma-4-31B-it-Q4_K_M.gguf");Assert(s.ManagedFullSwaCache&&s.ManagedCacheInSystemMemory);
+   s.ModelFile=Path.Combine(temp,"unregistered.gguf");Assert(!s.ManagedFullSwaCache&&!s.ManagedCacheInSystemMemory);
+   s.ModelFile="";s.DownloadProfile="gemma4-31b";s.Provider="local";Assert(!s.ManagedFullSwaCache&&!s.ManagedCacheInSystemMemory);
+  });
   test("Runtime rejects traversal and missing executable",()=>{
    foreach(var entry in new[]{"../outside.exe","C:/outside.exe","folder/file:stream","library.dll"}) {
     var zip=Archive(Guid.NewGuid().ToString(),entry);

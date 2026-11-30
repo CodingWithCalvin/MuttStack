@@ -12,7 +12,15 @@ public static class RunRecovery {
   try {
    if(row.Text("error")!=""||row.Bool("source_changed")||row["reasoning"] is not JsonObject||CollectionResolver.FingerprintKey(row["primary_fingerprint"])==null)return false;
    if(Subtitles.SubtitleResult.IsSubtitle(row)){if(!Subtitles.SubtitleResult.Valid(row,catalog,identity))return false;}
-   else {if(row["reasoning"].Text("method")!=DialogueMatcher.Version)return false;ModelOutputQuality.ValidateSavedResult(row["reasoning"]!.AsObject());}
+   else {
+    if(row["reasoning"].Text("method")!=DialogueMatcher.Version)return false;
+    if(row["reasoning"]?["title_verification"]!=null||row["reasoning"]?["catalog_identity"]!=null) {
+     var cues=row["dialogue"].Array("cues").Select(n=>new Cue(n?["start"]?.GetValue<double>()??0,n.Text("text"))).ToArray();
+     if(row["reasoning"]?["title_verification"] is {} title&&title.Text("revision")!=TitleCandidates.Revision)return false;
+     if(!CatalogIdentity.Valid(row["reasoning"]?["catalog_identity"],catalog,cues))return false;
+    }
+    ModelOutputQuality.ValidateSavedResult(row["reasoning"]!.AsObject());
+   }
    if(!SourceUnchanged(row))return false;
    foreach(var candidate in row.Array("candidates")) {
     var episode=Data.Episode(candidate!["episode"]!);

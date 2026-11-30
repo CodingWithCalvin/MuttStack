@@ -63,9 +63,9 @@ static class VerificationTests
                 Check(JsonNode.DeepEquals(JsonNode.Parse(text),source));
             }
         });
-        test("Managed CPU Gemma retains its full attention cache without changing other profiles",()=>{
+        test("Managed Gemma retains its full attention cache without changing other profiles",()=>{
             var s=new AppSettings{Provider="managed",DownloadProfile="gemma4-31b",GpuLayers=0,ThinkingEnabled=false};Check(s.ManagedFullSwaCache&&!s.ManagedThinking);
-            s.GpuLayers=8;Check(!s.ManagedFullSwaCache);s.GpuLayers=0;s.Provider="local";Check(!s.ManagedFullSwaCache);s.Provider="managed";
+            s.GpuLayers=8;Check(!s.ManagedFullSwaCache&&!s.ManagedCacheInSystemMemory);s.FullDialogueCacheOnGpu=true;Check(s.ManagedFullSwaCache&&s.ManagedCacheInSystemMemory);s.GpuLayers=0;s.Provider="local";Check(!s.ManagedFullSwaCache);s.Provider="managed";
             s.DownloadProfile="qwen36-35b";Check(!s.ManagedFullSwaCache);s.ModelFile=Path.Combine("models","gemma-4-31B-it-Q4_K_M.gguf");Check(s.ManagedFullSwaCache);
             s.ModelFile=Path.Combine("models","custom.gguf");Check(!s.ManagedFullSwaCache);
         });

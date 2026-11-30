@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"properties":{"candidates":{"type":"array","maxItems":4,"items":{"type":"integer","enum":[0]}},"unique":{"type":"boolean"}},"required":["candidates","unique"]}
