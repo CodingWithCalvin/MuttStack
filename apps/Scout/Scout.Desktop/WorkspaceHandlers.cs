@@ -29,8 +29,8 @@ public partial class MainWindow {
   if(taskbarStatus!=state){taskbarStatus=state;RefreshTaskbarScouts(workspaces.ReadAll());}
  }
  private void SaveDraft() {
-  if(workspace==null||workspace.Status!="Draft")return;
-  workspace.Name=string.IsNullOrWhiteSpace(SeriesName.Text)?"New Scout":SeriesName.Text.Trim();
+  if(openingWorkspace||workspace==null||workspace.Status!="Draft")return;
+  if(!string.IsNullOrWhiteSpace(SeriesName.Text))workspace.Name=SeriesName.Text.Trim();
   workspace.Catalog=catalogPath;workspace.Dialogue=dialoguePath;
   workspaces.Save(workspace);
  }
@@ -43,8 +43,7 @@ public partial class MainWindow {
  }
  private void CreateRun(string folder) {
   if(!CanSwitchScout)return;
-  PersistSetup();SaveDraft();
-  var inherited=workspace!=null&&string.Equals(Path.GetFullPath(workspace.Library),Path.GetFullPath(folder),StringComparison.OrdinalIgnoreCase)?workspace.RestoreSetup() with {}:null;
+  var inherited=workspace!=null&&string.Equals(Path.GetFullPath(workspace.Library),Path.GetFullPath(folder),StringComparison.OrdinalIgnoreCase)?workspace.ReadSetup() with {}:null;
   var sample=inherited!=null?workspace!.DiscoveryFiles.ToList():new List<string>();
   var created=workspaces.CreateRun(folder);created.Setup=inherited??new ScoutSetup{MetadataProvider=appSettings.MetadataProvider};created.SeriesIdentity=null;created.DiscoveryFiles=[];workspaces.Save(created);operation=null;pauseRequest=null;forceStopRequested=false;ClearModelActivity();workspace=created;
   report=null;reportPath=null;previewHtml=null;groups=[];
@@ -70,7 +69,7 @@ public partial class MainWindow {
   if(!CanSwitchScout&&workspace?.Id!=chosen.Id)return;
   var foreground=CanSwitchScout?null:operation;
   try {
-   SaveDraft();chosen=activeScouts.GetValueOrDefault(chosen.Id)?.Run??chosen;workspace=chosen;openingWorkspace=true;
+   chosen=activeScouts.GetValueOrDefault(chosen.Id)?.Run??chosen;workspace=chosen;openingWorkspace=true;
    operation=null;pauseRequest=null;forceStopRequested=false;
    report=null;reportPath=null;previewHtml=null;groups=[];ResultsGrid.ItemsSource=null;PreviewGrid.ItemsSource=null;ClearEvidence();
    PreviewSummary.Text="Generate a preview from these results.";PreviewDetails.Clear();
@@ -105,7 +104,7 @@ public partial class MainWindow {
  private void ArchiveHistoryScout(object sender,RoutedEventArgs e) {
   if(operation!=null||(sender as MenuItem)?.DataContext is not RunWorkspace chosen)return;
   try {
-   var run=workspace?.Id==chosen.Id?workspace:chosen;SaveDraft();workspaces.ArchiveRun(run,!run.Archived);
+   var run=workspace?.Id==chosen.Id?workspace:chosen;workspaces.ArchiveRun(run,!run.Archived);
    if(run.Archived&&ShowArchivedScouts.IsChecked!=true)RemoveFromView(run);else RefreshHistory();
    Status.Text=run.Archived?"Scout archived. Use Show archived to restore it.":"Scout restored from archive.";
   }catch(Exception ex){Error(ex);}
@@ -131,10 +130,39 @@ public partial class MainWindow {
   if(operation!=null||deletedRun==null)return;
   try {workspaces.RestoreRun(deletedRun);if(deletedRun.Archived)ShowArchivedScouts.IsChecked=true;OpenSavedRun(deletedRun);deletedRun=null;UndoDeleteButton.Visibility=Visibility.Collapsed;Status.Text="Scout restored.";}catch(Exception ex){Error(ex);}
  }
+ private bool CanFinishWorkspace=>operation==null&&workspace is {Status:not ("Draft" or "Running" or "Queued" or "Finished")}
+  &&!activeScouts.ContainsKey(workspace.Id)&&ScoutStorage.Exists(workspace.Report);
+ internal Func<string,bool>? FinishConfirmationOverride {get;set;}
  private void FinishWorkspace(object sender,RoutedEventArgs e) {
-  if(operation!=null||workspace==null)return;
-  SaveDraft();workspace.Status="Finished";RecordEvent("Scout finished. Results and previews remain available in history.");
-  RefreshHistory();ShowPage("Session");
+  if(!CanFinishWorkspace)return;
+  var run=workspace!;
+  var message=$"Finish and archive {run.Name}?\n\nHeld files, unresolved matches and pending moves stay as they are.\n\nSelect Show archived to reopen its results and preview, or restore it to your Scouts.";
+  bool confirmed=FinishConfirmationOverride?.Invoke(message)??MessageBox.Show(this,message,"Finish and Archive Scout",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+  if(!confirmed||workspace!=run||!CanFinishWorkspace)return;
+  var previousStatus=run.Status;
+  var previouslyArchived=run.Archived;
+  var previousUpdate=run.Updated;
+  var eventCount=run.Events.Count;
+  try {
+   run.Status="Finished";
+   run.Archived=true;
+   run.Events.Add(DateTime.Now.ToString("HH:mm")+"  Scout finished and archived by choice.");
+   workspaces.Save(run);
+  }catch(Exception ex){
+   run.Status=previousStatus;
+   run.Archived=previouslyArchived;
+   run.Updated=previousUpdate;
+   run.Events.RemoveRange(eventCount,run.Events.Count-eventCount);
+   Error(ex);
+   return;
+  }
+  if(ShowArchivedScouts.IsChecked==true){
+   SessionLog.Text=string.Join("\n\n",run.Events);
+   RefreshHistory();
+   ShowPage("Session");
+  }
+  else RemoveFromView(run);
+  Status.Text=$"{run.Name} finished and archived. Use Show archived to reopen it.";
  }
  private void ImportWorkspace(string path) {
   var imported=Data.Read(path);

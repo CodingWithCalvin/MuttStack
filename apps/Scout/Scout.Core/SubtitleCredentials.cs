@@ -4,6 +4,13 @@ using System.Text.Json;
 namespace Scout.Core;
 
 public static class SubtitleCredentials {
+ public const string SubSource="subtitles|subsource";
+ public static void SaveSubSource(SettingsStore store,string value) {
+  if(string.IsNullOrWhiteSpace(value))return;
+  var key=value.Trim();
+  if(key.Length>4096||key.Any(c=>c<'!'||c>'~'))throw new ArgumentException("Enter a single SubSource API key.");
+  store.SetKey(SubSource,key);
+ }
  public const string Subdl="subtitles|subdl";
  public static void SaveSubdl(SettingsStore store,string value) {
   if(string.IsNullOrWhiteSpace(value))return;

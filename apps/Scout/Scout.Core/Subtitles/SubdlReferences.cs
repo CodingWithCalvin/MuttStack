@@ -82,6 +82,7 @@ public sealed class SubdlReferences(string cacheRoot,string? apiKey,string? meta
      complete=false;notes.Add("A subtitle search returned another series and was ignored.");return true;
     }
     var packs=new List<(Uri Url,JsonObject Row,string[] Files,int Titles)>();
+    if(episode==null&&search.Array("subtitles").Count==0)progress.Report($"SubDL: season {season:00} search returned no English subtitle releases; checking individual episode releases next.");
     foreach(var row in search.Array("subtitles").OfType<JsonObject>()) {
      if(!English(row.Text("lang",row.Text("language"))))continue;
      try {

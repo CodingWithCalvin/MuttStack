@@ -15,11 +15,12 @@ public sealed class RunWorkspace {
  public string DestinationMode {get;set;}="";
  public string SourceHandoffId {get;set;}="";
  public ScoutSetup? Setup {get;set;}
- public ScoutSetup RestoreSetup()=>Setup??=new ScoutSetup {
+ public ScoutSetup ReadSetup()=>Setup??new ScoutSetup {
   Mode=Events.Any(e=>e.Contains("Show discovery inspected",StringComparison.Ordinal))?"discover":"known",
   MetadataProvider=SeriesIdentity?.Provider??"tvdb",Query=SeriesIdentity?.Name??Name
  };
 
+ public ScoutSetup RestoreSetup()=>Setup??=ReadSetup();
  public SeriesIdentity? SeriesIdentity {get;set;}
  public List<string> DiscoveryFiles {get;set;}=[];
  public List<string> SelectedFiles {get;set;}=[];
@@ -30,7 +31,7 @@ public sealed class RunWorkspace {
  public string Id {get;set;}=Guid.NewGuid().ToString("N");
  public string Name {get;set;}="New workspace";
  public string Status {get;set;}="Draft";
- public DateTimeOffset Updated {get;set;}=DateTimeOffset.Now;
+ public DateTimeOffset Updated {get;set;}
  public string Library {get;set;}="";
  public string Catalog {get;set;}="";
  public string Dialogue {get;set;}="";
@@ -39,7 +40,9 @@ public sealed class RunWorkspace {
  public string Model {get;set;}="";
  public string Provider {get;set;}="";
  public List<string> Events {get;set;}=[];
- public string Label=>$"{Updated:MMM d, HH:mm}  ·  {Status}  ·  {Id[..6]}";
+ [System.Text.Json.Serialization.JsonIgnore]
+ public string UpdatedLabel=>Updated==default?"Date unknown":Updated.ToLocalTime().ToString("MMM d, HH:mm");
+ public string Label=>$"{UpdatedLabel}  ·  {Status}  ·  {Id[..6]}";
 }
 public sealed class WorkspaceStore(string root) {
  public string Root=>Path.GetFullPath(root);
@@ -82,21 +85,29 @@ public sealed class WorkspaceStore(string root) {
   }
   run.Catalog=target;Save(run);return target;
  }
- public void Save(RunWorkspace run) {
-  var directory=DirectoryFor(run);ScoutStorage.EnsureDirectory(directory);run.Updated=DateTimeOffset.Now;
+ public void Save(RunWorkspace run) => Write(run, recordActivity:true);
+ private void Write(RunWorkspace run, bool recordActivity) {
+  var directory=DirectoryFor(run);ScoutStorage.EnsureDirectory(directory);
   var path=Path.Combine(directory,"workspace.json");
-  ScoutStorage.WriteText(path,JsonSerializer.Serialize(run));
+  var previous=run.Updated;
+  if(recordActivity)run.Updated=DateTimeOffset.Now;
+  try {ScoutStorage.WriteText(path,JsonSerializer.Serialize(run));}
+  catch {run.Updated=previous;throw;}
  }
  public List<RunWorkspace> ReadAll(bool recoverInterrupted=false,bool includeArchived=false) {
   var result=new List<RunWorkspace>();
   foreach(var path in ScoutStorage.List(root,"workspace.json")) {
    try {var run=JsonSerializer.Deserialize<RunWorkspace>(ScoutStorage.ReadText(path));
     if(run==null||Path.GetFullPath(Path.GetDirectoryName(path)!)!=Path.GetFullPath(DirectoryFor(run)))continue;
-    if(recoverInterrupted&&run.Status is "Running" or "Queued"){run.Status="Interrupted";run.Events.Add("Processing was interrupted. Use Resume Scout to reuse completed results and retry failed or unfinished files.");Save(run);}
+    if(recoverInterrupted&&run.Status is "Running" or "Queued"){
+     run.Status="Interrupted";run.Events.Add("Processing was interrupted. Use Resume Scout to reuse completed results and retry failed or unfinished files.");
+     // Recovery can establish that processing stopped, but cannot date when it stopped.
+     Write(run,recordActivity:false);
+    }
     if(string.IsNullOrWhiteSpace(run.Report)&&ScoutStorage.Exists(Path.Combine(DirectoryFor(run),"report.json")))run.Report=Path.Combine(DirectoryFor(run),"report.json");
     if(!run.Deleted&&(includeArchived||!run.Archived))result.Add(run);
    } catch(JsonException){} catch(IOException){} catch(InvalidDataException){}
   }
-  return result.OrderByDescending(x=>x.Updated).ToList();
+  return result.OrderByDescending(x=>x.Updated).ThenBy(x=>x.Id,StringComparer.Ordinal).ToList();
  }
 }

@@ -87,6 +87,7 @@ internal static class Program
             Assert(scoutsBefore==System.Text.Json.JsonSerializer.Serialize(store.ReadAll(includeArchived:true),Data.Options),"Saving or removing a subtitle key must not change Scouts.");
             Console.WriteLine("PASS SubDL key save, blank retention, replacement, reload and removal preserve Scout history and other credentials.");
             OpenSubtitlesDesktopTests.Run(window,keyStore,store);
+            SubSourceDesktopTests.Run(window,keyStore);
             var subtitleMatching=(CheckBox)window.FindName("SubtitleMatchingEntry");
             Assert(subtitleMatching.IsChecked==true,"Subtitle-first identification should be enabled by default.");
             subtitleMatching.IsChecked=false;
@@ -208,8 +209,12 @@ internal static class Program
             SpeechSettingsDesktopTests.Run(window);
             DestinationChoiceDesktopTests.Run(window,store);
             DestinationPreviewDesktopTests.Run(window,store);
+            FinishScoutDesktopTests.Run(window,store);
+            WorkspaceTimestampDesktopTests.Run(window,store);
+            LocalReferenceDesktopTests.Run(window,store);
             ConcurrentScoutDesktopTests.Run(window,store);
             window.Close();
+            HistoryOrderDesktopTests.Run(root);
             InboxDesktopTests.Run(root);
             app.Shutdown();
             return 0;

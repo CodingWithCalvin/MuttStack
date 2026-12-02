@@ -7,11 +7,11 @@ using System.Text.RegularExpressions;
 using Scout.Core.Subtitles;
 namespace Scout.Core;
 public sealed record MatchSettings(string Root,string Catalog,string Output,string Model,string Endpoint,string Ffmpeg="ffmpeg",string Ffprobe="ffprobe",string? DialogueInput=null,IReadOnlyList<string>? SelectedFiles=null,SeriesIdentity? SeriesIdentity=null,bool Restart=false,bool Reanalyze=false,bool ReviewIssues=false,bool NewFilesOnly=false,IdentificationScope? Scope=null,ScoutContentOptions? ContentOptions=null,bool UseAiFallback=true);
-public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IEnumerable<string>,CancellationToken,Task<string>>? execute=null,SubtitleMatcher? subtitles=null,ISpeechTranscriber? speech=null)
+public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IEnumerable<string>,CancellationToken,Task<string>>? execute=null,SubtitleMatcher? subtitles=null,ISpeechTranscriber? speech=null,WikipediaEpisodeGuide? episodeGuide=null)
 {
     private Task<string> RunTool(string exe,IEnumerable<string> args,CancellationToken ct)=>(execute??ExecuteAsync)(exe,args,ct);
     public static async Task<string> ExecuteAsync(string exe,IEnumerable<string> args,CancellationToken ct) {
-        var start=new ProcessStartInfo(exe) {UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        var start=new ProcessStartInfo(exe) {UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,StandardOutputEncoding=System.Text.Encoding.UTF8,RedirectStandardError=true};
         foreach(var arg in args)start.ArgumentList.Add(arg);
         using var process=Process.Start(start)??throw new IOException("Cannot start "+exe);
         using var cancel=ct.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}});
@@ -82,6 +82,7 @@ public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IE
         var movedOut=previous.Array("files").Select(r=>r.Text("path")).Where(p=>RecordingRelocation.MovedOutsideSource(previous,p,settings.Root)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         paths=paths.Where(p=>!movedOut.Contains(p)).ToList();
         if(paths.Count==0&&movedOut.Count>0){progress.Report("No selected files remain in the source folder. Moved episode results are retained.");return reportPath;}
+        subtitles?.PrioritizeFiles(paths);
         var scoped=issues||incremental;
         if(paths.Any(p=>(!continuing&&!File.Exists(p))||!PreviewPlanner.Within(p,settings.Root))||paths.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=paths.Count)throw new InvalidDataException("Selected files must be distinct existing videos within this Scout.");
         if(paths.Count==0)throw new InvalidOperationException("No supported video files.");
@@ -157,7 +158,9 @@ public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IE
                 .ThenBy(p=>prepared.TryGetValue(p,out var ready)?ready["duration"]?.GetValue<double>()??0:0).ThenBy(p=>p,StringComparer.OrdinalIgnoreCase).ToList();
             progress.Report("Identifying episodes first. Short clips and optional content follow; duration alone never excludes a recording.");
         }
-        var subtitleFirst=subtitles!=null&&settings.SeriesIdentity!=null||speech!=null||!settings.UseAiFallback;
+        GuideDialogueMatcher? guideMatcher=null;
+        double guideRuntime=0;
+        var subtitleFirst=episodeGuide!=null||subtitles!=null&&settings.SeriesIdentity!=null||speech!=null||!settings.UseAiFallback;
         var titlePaths=new List<string>();var aiPaths=new List<string>();
         bool hasTitleCandidates=paths.Any(p=>TitleCandidates.Find(p,episodes)!=null);
         // Every recording gets its cheaper evidence checks before broad AI search.
@@ -214,8 +217,9 @@ public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IE
                 row["dialogue"]=new JsonObject {["cues"]=JsonSerializer.SerializeToNode(cues,Data.Options)};
                 if(cached!=null&&RunRecovery.SourceUnchanged(cached))row["primary_fingerprint"]=cached["primary_fingerprint"]!.DeepClone();
                 if(compilation==null) {
-                using var extentScope=matcher.ForRecording(RecordingExtent.FromRow(row,new JsonObject{
-                    ["files"]=rows.DeepClone(),["series_identity"]=JsonSerializer.SerializeToNode(settings.SeriesIdentity,Data.Options)},episodes));
+                var extent=RecordingExtent.FromRow(row,new JsonObject{
+                    ["files"]=rows.DeepClone(),["series_identity"]=JsonSerializer.SerializeToNode(settings.SeriesIdentity,Data.Options)},episodes);
+                using var extentScope=matcher.ForRecording(extent);
                 var key=CollectionResolver.Hash(JsonSerializer.Serialize(new{generation,issues,version=DialogueMatcher.Version,revision=DialogueMatcher.RequestRevision,scope=matcher.CacheScope,settings.Endpoint,cues,episodes,settings.Model}));
                 var cachePath=Path.Combine(cache,key+".json");
                 JsonObject? result=null;
@@ -226,11 +230,29 @@ public sealed partial class MediaPipeline(DialogueMatcher matcher,Func<string,IE
                         if(attempt.Result!=null&&SubtitleResult.Valid(row,episodes,series)) {
                             result=attempt.Result;progress.Report("Subtitle dialogue supports "+string.Join(" / ",attempt.Result.Array("matches").Select(m=>{var e=episodes.Single(e=>e.Id==m.Int("episode_id"));return e.Code+" — "+e.Title;}))+"; verifying source file.");
                         }else progress.Report(SubtitleResult.FallbackSummary(attempt.Details)+
-                            (!settings.UseAiFallback?" Left unresolved for later; AI fallback is off.":subtitlePass?" Deferring AI until the subtitle pass is complete.":" Using AI with the saved dialogue."));
+                            (subtitlePass&&episodeGuide!=null?" Checking independent episode evidence.":!settings.UseAiFallback?" Left unresolved for later; AI fallback is off.":subtitlePass?" Deferring AI until the subtitle pass is complete.":" Using AI with the saved dialogue."));
                     }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
                     catch(Exception ex) when(ex is IOException or InvalidDataException or HttpRequestException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException or OperationCanceledException) {
                         row["subtitle_match"]=new JsonObject{["accepted"]=false,["reason"]="Subtitle lookup or validation was unavailable."};
-                        progress.Report(row["subtitle_match"].Text("reason")+(!settings.UseAiFallback?" Left unresolved for later; AI fallback is off.":subtitlePass?" Deferring AI until the subtitle pass is complete.":" Using AI with saved dialogue."));
+                        progress.Report(row["subtitle_match"].Text("reason")+(subtitlePass&&episodeGuide!=null?" Checking independent episode evidence.":!settings.UseAiFallback?" Left unresolved for later; AI fallback is off.":subtitlePass?" Deferring AI until the subtitle pass is complete.":" Using AI with saved dialogue."));
+                    }
+                }
+                if(result==null && subtitlePass && episodeGuide!=null && settings.SeriesIdentity is {} guideSeries &&
+                   GuideDialogueMatcher.CanCheck(row["subtitle_match"] as JsonObject) &&
+                   !GuideDialogueMatcher.MultipartLabel(path) && !(issues && cached.Array("candidates").Count>0)) {
+                    if(guideMatcher==null) {
+                        progress.Report("Checking the independent episode guide for "+guideSeries.Name+"…");
+                        var guide=await episodeGuide.LoadAsync(guideSeries,episodes,ct);
+                        progress.Report(guide.Note);
+                        guideMatcher=new(guideSeries,episodes,guide);
+                        guideRuntime=(guide.RuntimeMinutes??0)*60;
+                    }
+                    double typical=extent.SingleEpisodeSeconds.Length>=5 && extent.SingleEpisodeSeconds.Count(s=>Math.Abs(s/extent.TypicalSeconds-1)<=.12)>=extent.SingleEpisodeSeconds.Length*.8
+                        ?extent.TypicalSeconds:guideRuntime;
+                    result=guideMatcher.Match(cues,extent.DurationSeconds,typical,GuideDialogueMatcher.CompleteSubtitle(row["subtitle_match"] as JsonObject),ct);
+                    if(result!=null) {
+                        row["matching_method"]="episode_guide";
+                        progress.Report("Episode guide and dialogue support "+result["episode"].Text("title")+"; verifying the recording.");
                     }
                 }
                 var titleCandidate=TitleCandidates.Find(path,episodes);

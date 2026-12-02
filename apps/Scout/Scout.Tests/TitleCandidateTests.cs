@@ -30,7 +30,8 @@ static class TitleCandidateTests {
   public List<JsonObject> Requests=[];public List<JsonObject> IdentityRequests=[];
   protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
    var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();JsonObject response;
-   if(Source(body).Text("comparison_scope")=="full_catalog_identity") {IdentityRequests.Add(body);var source=Source(body);response=identityReply?.Invoke(source.AsObject(),IdentityRequests.Count)??(source.Array("shared_description_groups").Count>0?Identity(source.Array("shared_description_groups")[0]!.AsArray().Select(n=>n!.GetValue<int>()).ToArray()):Identity(101));}
+   if(Source(body).Text("comparison_scope")=="grounded_catalog_disagreement") {IdentityRequests.Add(body);response=new(){["candidates"]=new JsonArray()};}
+   else if(Source(body).Text("comparison_scope")=="full_catalog_identity") {IdentityRequests.Add(body);var source=Source(body);response=identityReply?.Invoke(source.AsObject(),IdentityRequests.Count)??(source.Array("shared_description_groups").Count>0?Identity(source.Array("shared_description_groups")[0]!.AsArray().Select(n=>n!.GetValue<int>()).ToArray()):Identity(101));}
    else {Requests.Add(body);response=reply(body,Requests.Count);}
    return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=response.ToJsonString()}})}.ToJsonString())};
   }
@@ -134,16 +135,20 @@ static class TitleCandidateTests {
   test("A wrong filename can be rejected and replaced by a different dialogue-supported episode",()=>{
    using var f=new Fixture(temp,"wrong-name-corrected",["Example.S01E04.Silver.Comet.mkv"],(_,_)=>Audit(offset:2),identityReply:(_,_)=>Identity(102));
    var row=f.Run().Array("files").Single()!;
-   Check(f.Starts==2&&f.Handler.IdentityRequests.Count==1&&f.VerificationStarts==1&&row.Array("candidates").Single()!["episode"].Int("id")==102&&!row["title_verification_attempt"].Bool("accepted")&&row["reasoning"]?["title_verification"]==null);
+   Check(f.Starts==3&&f.Handler.IdentityRequests.Count==2&&f.VerificationStarts==1&&row.Array("candidates").Single()!["episode"].Int("id")==102&&!row["title_verification_attempt"].Bool("accepted")&&row["reasoning"]?["title_verification"]==null);
    Check(row["title_candidate"].Array("episodes").Single().Int("id")==101&&File.Exists(f.Rows[0].Text("path")));
    Check(!RunRecovery.CanReuse(row.AsObject(),[Guide[0] with{Overview="Changed competing episode"},Guide[1]]));
   });
   test("Ambiguous catalog identity stays held without retrying broad AI or assigning from the filename",()=>{
    using var f=new Fixture(temp,"ambiguous-identity",["Silver Comet.mkv"],(_,_)=>throw new Exception("An ambiguous identity must not be audited"),identityReply:(_,_)=>Identity());
    var row=f.Run().Array("files").Single()!;
-   Check(f.Starts==1&&row.Array("candidates").Count==0&&row["reasoning"].Text("summary").Contains("generic plot fit"));
+   Check(f.Starts==2&&row.Array("candidates").Count==0&&row["reasoning"].Text("summary").Contains("generic plot fit"));
    var calls=f.Starts;f.Run(f.Settings with{Restart=true});Check(f.Starts==calls);
    var saved=Data.Read(Path.Combine(f.Output,"report.json"));var legacy=saved.Array("files").Single()!;
+   Check(RunRecovery.CanReuse(legacy.AsObject(),Guide),"A current held decision was not reusable");
+   legacy["reasoning"]!["request_revision"]="compact-evidence-retrieval-v26-full-catalog-identity";
+   Check(!RunRecovery.CanReuse(legacy.AsObject(),Guide),"A prior catalog disagreement prevented a fresh evidence review");
+   legacy["reasoning"]!["request_revision"]=DialogueMatcher.RequestRevision;
    legacy["reasoning"]!["title_verification"]!["revision"]="title-candidate-verification-v1";
    legacy["reasoning"]!.AsObject().Remove("catalog_identity");
    Check(!RunRecovery.CanReuse(legacy.AsObject(),Guide),"An old title-only result was reused");

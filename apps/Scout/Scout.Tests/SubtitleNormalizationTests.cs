@@ -11,6 +11,20 @@ static class SubtitleNormalizationTests {
  sealed class Response(Func<HttpRequestMessage,HttpResponseMessage> handle):HttpMessageHandler{protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken ct)=>Task.FromResult(handle(r));}
  static void Check(bool ok,string message="Subtitle normalization assertion failed"){if(!ok)throw new Exception(message);}
  public static void Run(Action<string,Action> test,string temp) {
+  test("Saved Windows caption punctuation and ASS layout compare with clean English without rewriting the evidence",()=>{
+   var raw=@"{\an7}- Weâ€™re going to need\h\h\hseven, Renée. â™ª";
+   var cues=new[]{new Cue(0,raw)};
+   var expected=TranscriptComparison.Index(["- We’re going to need seven, Renée. ♪"]);
+   Check(TranscriptComparison.Index(cues).Words.SequenceEqual(expected.Words)&&cues[0].Text==raw);
+   Check(!TranscriptComparison.LegacyIndex(cues).Words.SequenceEqual(expected.Words));
+  });
+  test("Negligible subtitle overlap never advertises an unrelated best reference",()=>{
+   var details=new JsonObject{["reason"]="No reference covers enough distinctive dialogue.",["reference_files"]=38,
+    ["best"]=new JsonObject{["name"]="Wrong.Season.S03E14.srt",["overlap"]=JsonSerializer.SerializeToNode(new Overlap(.01,.01,.01,4,2,2),Data.Options)}};
+   var before=details.ToJsonString();var text=SubtitleResult.FallbackSummary(details);
+   Check(text.StartsWith("No matching subtitle reference")&&!text.Contains("S03")&&!text.Contains("mapping")&&!SubtitleResult.HasMeaningfulReference(details)&&details.ToJsonString()==before);
+   details["best"]=null;details["reference_files"]=0;Check(SubtitleResult.FallbackSummary(details).StartsWith("No subtitle references available"));
+  });
   test("Rolling caption updates normalize without changing stored cues or lowering match thresholds",()=>{
    var words=Enumerable.Range(0,191).Select(i=>"distinct"+i).ToArray();
    var rolling=Enumerable.Range(0,180).Select(i=>new Cue(i*2,string.Join(" ",words.Skip(i).Take(12)))).ToList();

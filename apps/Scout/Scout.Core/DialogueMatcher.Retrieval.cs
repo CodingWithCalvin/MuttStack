@@ -36,14 +36,19 @@ public sealed partial class DialogueMatcher
             await Batch(catalog);
             return found.Count>EpisodeRange.Maximum?await Search(found,true):found;
         }
-        async Task<JsonObject> Finish(JsonObject result) {
+        async Task<JsonObject> Finish(JsonObject result,bool requireSameIdentity=false) {
             if(result.Text("assessment")=="supported"||result.Bool("coverage_review_only")) {
                 var identity=await CompareCatalogIdentityAsync(cues,catalog,model,endpoint,ct);
                 var ids=result.Array("matches").Select(m=>m.Int("episode_id")).ToArray();
                 if(ids.Length==0&&result.Bool("coverage_review_only"))ids=result["grounded_verification"].Array("candidate_ids").Select(n=>n!.GetValue<int>()).ToArray();
                 if(!CatalogIdentity.Supports(identity,catalog,cues,ids)) {
-                    var previous=result.DeepClone();result=Empty();
-                    result["summary"]="Guide evidence did not establish a unique identity across the full catalog. The proposed match is held for review.";
+                    var previous=result.DeepClone();
+                    if(!requireSameIdentity)identity=await ResolveCatalogDisagreementAsync(identity,cues,catalog,model,endpoint,ct);
+                    if(identity["resolution"]!=null) {
+                        result=await VerifyCatalogIdentityAsync(cues,catalog,identity,model,endpoint,ct);
+                    }else {
+                        result=Empty();result["summary"]="Guide evidence did not establish a unique identity across the full catalog. The proposed match is held for review.";
+                    }
                     result["identity_review"]=previous;
                 }
                 result["catalog_identity"]=identity;
@@ -58,16 +63,40 @@ public sealed partial class DialogueMatcher
         if(proposed.Count==0&&!broadened){proposed=await Broaden();broadened=true;}
         if(proposed.Count==0)return await Finish(Empty());
         proposed=EpisodeCoverage.SharedGroup(proposed,catalog).ToList();
+        var auditedIds=proposed.Select(e=>e.Id).ToHashSet();
         var result=await AuditSpansAsync(cues,proposed,model,endpoint,ct,fullSearch?2:proposed.Count>1?2:1,broadened?null:selection);
         if(result.Text("assessment")!="supported"&&!result.Bool("coverage_review_only")&&!broadened) {
             var broader=await Broaden();
             broader=EpisodeCoverage.SharedGroup(broader,catalog).ToList();
+            broadened=broader.Count>0;
             if(broader.Count>0&&!broader.Select(e=>e.Id).SequenceEqual(proposed.Select(e=>e.Id))) {
+                auditedIds.UnionWith(broader.Select(e=>e.Id));
                 var previous=result.DeepClone();result=await AuditSpansAsync(cues,broader,model,endpoint,ct,broader.Count>1?2:1);result["prior_retrieval_audit"]=previous;
+            }
+        }
+        if(broadened&&selection.WholeDialogueCandidate is { } independent&&
+            !string.IsNullOrWhiteSpace(independent.Overview)&&NoGuideSupport(result)&&
+            (result["prior_retrieval_audit"] is not JsonObject prior||NoGuideSupport(prior))) {
+            var candidates=EpisodeCoverage.SharedGroup([independent],catalog);
+            if(candidates.All(e=>!auditedIds.Contains(e.Id))) {
+                // A failed search can omit even the highest-ranked dialogue hit. Give
+                // that one proposal the same blind evidence and catalog checks.
+                var audit=await AuditSpansAsync(cues,candidates,model,endpoint,ct,passes:2);
+                var verified=await Finish(audit,requireSameIdentity:true);
+                verified["prior_model_audit"]=result;
+                verified["retrieval"]!["independent_candidate_id"]=independent.Id;
+                return verified;
             }
         }
         return await Finish(result);
     }
+
+    private static bool NoGuideSupport(JsonObject audit) =>
+        audit.Text("assessment")=="uncertain"&&audit.Text("coverage")=="unknown"&&
+        audit["recording_decision"].Text("kind")=="unresolved"&&audit.Array("matches").Count==0&&
+        audit.Array("candidate_checks").Count>0&&audit.Array("candidate_checks").All(c=>
+            c.Text("verdict")=="insufficient_evidence"&&c.Text("content_type")=="unknown"&&
+            c.Array("guide_grounding").All(g=>g.Text("verdict")=="insufficient_evidence"));
 
     // Keep system and original dialogue first and byte-equivalent across stages.
     // Catalogs, candidate identity and answers are never part of the shared prefix.

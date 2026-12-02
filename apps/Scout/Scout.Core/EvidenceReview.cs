@@ -16,6 +16,7 @@ public sealed record EvidenceReview(string Assessment,string Suggestion,IReadOnl
    "source_or_model_error"=>"Processing error — review required",
    "partial_unverified"=>"Partial episode — complementary recording not verified",
    _ when group.HumanDecision!=null&&group.Episode!=null=>"Human override — assignment forced by the user",
+   _ when group.Episode!=null&&group.Rows.All(GuideDialogueMatcher.IsGuide)=>"Episode guide and dialogue support this match",
    _ when group.Episode!=null&&group.Rows.All(Subtitles.SubtitleResult.IsSubtitle)=>"Subtitle dialogue supports this provider assignment — suggestion",
    _ when group.Combined=>"Combined episodes — consecutive episodes in one recording",
    _ when group.Split=>"Split episode — complementary parts independently verified",
@@ -48,11 +49,11 @@ public sealed record EvidenceReview(string Assessment,string Suggestion,IReadOnl
    if(row["transcription"] is JsonObject speech)sections.Add(new("Machine transcription",$"{speech.Text("name")} · {speech.Text("device")} · audio track {speech.Int("audio_track")} · English\nGenerated locally from audio. Recognition errors are possible; model scores are not confidence in an episode assignment."));
    if(row["subtitle_match"] is JsonObject subtitle) {
     bool current=Subtitles.SubtitleResult.IsSubtitle(row);
-    sections.Add(new(current?"Subtitle matching":row["reasoning"]!=null?"Subtitle stage before AI":"Subtitle comparison",subtitle.Text("reason")+"\n"+subtitle.Text("note")));
+    sections.Add(new(current?"Subtitle matching":GuideDialogueMatcher.IsGuide(row)?"Subtitle lookup":row["reasoning"]!=null?"Subtitle stage before AI":"Subtitle comparison",subtitle.Text("reason")+"\n"+subtitle.Text("note")));
     if(subtitle["source_title_evidence"] is JsonObject sourceTitle)
      sections.Add(new("Corroborated source title",sourceTitle.Text("name")+"\nUnique provider title supported by a complete subtitle match, "+(sourceTitle.Array("title_terms").Count==0?"independently ranked plot details: ":"repeated title terms ("+string.Join(", ",sourceTitle.Array("title_terms").Select(n=>n!.GetValue<string>()))+") and distinctive synopsis terms: ")+string.Join(", ",sourceTitle.Array("synopsis_terms").Select(n=>n!.GetValue<string>()))+". The filename is a hint for this recording only."));
     if(subtitle.Array("equivalent_references").Count>0)sections.Add(new("Duplicate subtitle versions",$"{subtitle.Array("equivalent_references").Count} equivalent reference version(s) grouped by full dialogue. Different upload numbers do not establish additional episode identities."));
-    if(subtitle["best"] is JsonObject best) {
+    if(Subtitles.SubtitleResult.HasMeaningfulReference(subtitle)&&subtitle["best"] is JsonObject best) {
      sections.Add(new("Subtitle references",string.Join("\n",best.Array("references").Select(r=>r.Text("name")+"\n"+r.Text("url")))));
      sections.Add(new("Provider mapping",subtitle.Text("provider").ToUpperInvariant()+" series "+subtitle.Text("series_id")+"\n"+best["link"].Text("method").Replace('-',' ')+"\nUpload numbering is not used as provider numbering."));
      if(best["overlap"] is JsonObject overlap)sections.Add(new("Dialogue correspondence",$"{overlap["source_coverage"]!.GetValue<double>():P1} of source sequences; {overlap["reference_coverage"]!.GetValue<double>():P1} of reference sequences. These are text-overlap measurements, not model confidence."));
@@ -76,7 +77,14 @@ public sealed record EvidenceReview(string Assessment,string Suggestion,IReadOnl
     string.Join(" / ",titleHint.Array("episodes").Select(e=>e.Text("title")))+"\nThe filename proposes a candidate only; dialogue verification is required. AI-off runs retain this hint without calling a model."));
    if(row["title_verification_attempt"] is {} titleAttempt)sections.Add(new("Title verification",titleAttempt.Text("reason")));
    var reasoning=row["reasoning"];
+   if(GuideDialogueMatcher.IsGuide(row)&&reasoning!=null) {
+    sections.Add(new("Independent episode guide",reasoning.Text("summary")+"\n"+string.Join(", ",reasoning.Array("guide_anchors").Select(n=>n!.GetValue<string>()))+
+        "\n"+reasoning.Text("source_url")+"\n"+reasoning.Text("attribution")+" · "+reasoning.Text("license_url")));
+   }
+   if(reasoning?["catalog_identity"]?["resolution"]!=null)sections.Add(new("Identity disagreement resolved","Two independent catalog comparisons cited distinctive details in the original dialogue and agreed on the identity. Complete-dialogue guide and recording-coverage audits were still required."));
    if(reasoning?["catalog_identity"] is {} identity)sections.Add(new("Episode identity comparison",identity.Array("candidate_ids").Count>0?
+    identity["resolution"]!=null?
+    "Two independent reviews compared complete original dialogue with catalog titles and descriptions, without the filename, proposed identity or previous answers. Distinctive original dialogue established identity; separate guide and recording-coverage audits checked the complete recording.":
     "Complete original dialogue was compared with the full catalog without the filename, proposed identity or episode titles. The selected identity still requires independent guide and recording-coverage audits.":
     "The available descriptions did not establish a unique episode identity. A generic plot fit is insufficient; no episode was assigned."));
    if(reasoning?["title_verification"]!=null)sections.Add(new("Focused guide check",reasoning["catalog_identity"]==null?
@@ -89,7 +97,7 @@ public sealed record EvidenceReview(string Assessment,string Suggestion,IReadOnl
    if(reasoning.Text("coverage")!="")sections.Add(new("Recording coverage",reasoning.Text("coverage")));
    if(reasoning.Text("request_adjustments")!="")sections.Add(new("Request recovery",reasoning.Text("request_adjustments")));
    var modelAssessment=reasoning.Text("assessment");
-   if(modelAssessment!="")sections.Add(new(Subtitles.SubtitleResult.IsSubtitle(row)?"Subtitle assessment":"Model assessment",modelAssessment switch {"supported"=>"Supported by dialogue (not a guarantee of correctness)","uncertain"=>"Uncertain — insufficient evidence","non_episode"=>"Likely non-episode content",_=>modelAssessment}));
+   if(modelAssessment!="")sections.Add(new(Subtitles.SubtitleResult.IsSubtitle(row)?"Subtitle assessment":GuideDialogueMatcher.IsGuide(row)?"Episode guide assessment":"Model assessment",modelAssessment switch {"supported"=>"Supported by dialogue (not a guarantee of correctness)","uncertain"=>"Uncertain — insufficient evidence","non_episode"=>"Likely non-episode content",_=>modelAssessment}));
    if(reasoning?["recording_decision"] is JsonObject recording)sections.Add(new("Recording coverage decision",recording.Text("kind").Replace('_',' ')+"\n"+recording.Text("reason")));
    else if(reasoning.Text("summary")!="")sections.Add(new("Dialogue summary",reasoning.Text("summary")));
    var cues=row["dialogue"].Array("cues").Select(n=>new Cue(n?["start"]?.GetValue<double>()??0,n.Text("text"))).ToList();

@@ -12,7 +12,7 @@ public sealed partial class DialogueMatcher(HttpClient client,InferenceOptions? 
     public string CacheScope=>transport.CacheScope+"|"+ExtentCacheScope;
     public UsageSnapshot Usage=>transport.Usage;
     public Uri ValidateEndpoint(string endpoint)=>transport.ValidateEndpoint(endpoint);
-    public const string RequestRevision="compact-evidence-retrieval-v26-catalog-identity";
+    public const string RequestRevision="compact-evidence-retrieval-v28-independent-candidate";
     public const string Version="verified-dialogue-v7-multipart1";
     private static string Asset(string name) {
         using var stream=typeof(DialogueMatcher).Assembly.GetManifestResourceStream("Scout.Core.Assets."+name)??throw new InvalidOperationException("Missing matcher asset.");

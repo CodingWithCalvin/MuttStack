@@ -5,7 +5,7 @@ public sealed partial class MediaPipeline {
     static void ReportCandidate(JsonObject row,IProgress<string> progress,bool reused=false) {
         if(row.Text("error")!=""||row.Array("candidates").Count==0)return;
         var episodes=row.Array("candidates").Select(c=>Data.Episode(c!["episode"]!)).ToList();
-        var method=Subtitles.SubtitleResult.IsSubtitle(row)?"subtitles":"AI";
+        var method=Subtitles.SubtitleResult.IsSubtitle(row)?"subtitles":GuideDialogueMatcher.IsGuide(row)?"episode guide and dialogue":"AI";
         if(row["transcription"]!=null)method+=" from machine transcription";
         var label=row["reasoning"].Text("coverage")=="partial"?"Possible episode part":reused?"Saved match":"Match found";
         progress.Report($"{label}: {Path.GetFileName(row.Text("path"))} → {string.Join(" / ",episodes.Select(e=>$"{e.Code} — {e.Title}"))} ({method}; collection checks pending).");

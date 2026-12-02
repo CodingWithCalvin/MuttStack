@@ -67,6 +67,7 @@ static class SubtitleRetrievalTests {
      u.Query.Contains("episode=2")?"""{"subtitles":[{"lang":"english","url":"/subtitle/two.zip","unpack_files":["Example.S02E02.srt"]}]}""":"""{"subtitles":[]}""");
    });
    var set=f.Load(guide);Check(set.References.Count==2&&set.Note.Contains("02: 2")&&set.Note.Contains("0 of 2 provider episodes"));
+   Check(f.Logs.Lines.Any(l=>l.Contains("season 02 search returned no English subtitle releases; checking individual episode releases next")));
    Check(set.References.All(r=>ReferenceTitles.Find(r,guide,out _)==null),"Request numbers must not become provider identities");
    Check(f.Requests.Count==6);int before=f.Requests.Count;Check(f.Load(guide).References.Count==2&&f.Requests.Count==before);
    var manifest=Directory.EnumerateFiles(cache,"manifest.json",SearchOption.AllDirectories).Single();Check(Data.Read(manifest).Bool("complete"));

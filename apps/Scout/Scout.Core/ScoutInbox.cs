@@ -92,6 +92,7 @@ public sealed partial class ScoutDatabase
             identity?.Validate();
             var run = new RunWorkspace
             {
+                Updated = DateTimeOffset.Now,
                 DestinationMode = "default",
                 Name = identity?.Name ?? batch.RunName, Library = library, SeriesIdentity = identity, SourceHandoffId = id,
                 SelectedFiles = files.Select(f => f.Path).ToList(), SelectionScope = new("files"),

@@ -72,10 +72,10 @@ try {
             foreach(var alternative in proof.Array("alternatives"))alternative!["episode_title"]=candidate.Episodes.Single(e=>e.Id==alternative.Int("episode_id")).Title;
             DialogueMatcher.Validate(proof,DialogueMatcher.Blocks(cues),candidate.Episodes,true,requireContentType:true);
         }
-        var accepted=TitleCandidates.Accepted(result,candidate,cues,catalog);var expected=item.Bool("expected_accepted");
+        var accepted=Accepted(item,result,candidate,cues);var expected=item.Bool("expected_accepted");
         var ids=result.Array("matches").Select(m=>m.Int("episode_id")).ToArray();
         if(accepted!=expected||expected&&!ids.SequenceEqual(item.Array("expected_ids").Select(n=>n!.GetValue<int>()))||!expected&&ids.Length!=0||
-            !CatalogIdentity.Valid(result["catalog_identity"],catalog,cues)||expected&&(!result["grounded_verification"].Bool("full_dialogue")||result["grounded_verification"].Int("passes")!=(candidate.Episodes.Length>1?2:1)))
+            !CatalogIdentity.Valid(result["catalog_identity"],catalog,cues)||expected&&(!result["grounded_verification"].Bool("full_dialogue")||result["grounded_verification"].Int("passes")!=RequiredPasses(item,result,candidate)))
             throw new InvalidDataException("Completed checkpoint no longer passes evidence validation.");
         completed.Add(item.Text("case_id"),saved);
     }
@@ -98,9 +98,10 @@ try {
         using var source=matcher.ForSource(id);using var measured=matcher.ForRecording(extent);
         var watch=Stopwatch.StartNew();var record=new JsonObject{["case_id"]=id,["expected_accepted"]=expected,["attempt"]=attempt};
         try {
-            var result=await matcher.VerifyTitleCandidateAsync(cues,candidate,catalog,settings.Model,settings.Endpoint,stop.Token);
+            var result=item.Text("mode")=="identify"?await matcher.IdentifyRetrievedAsync(cues,catalog,settings.Model,settings.Endpoint,stop.Token,fullSearch:true):
+                await matcher.VerifyTitleCandidateAsync(cues,candidate,catalog,settings.Model,settings.Endpoint,stop.Token);
             record["result"]=result;
-            var accepted=TitleCandidates.Accepted(result,candidate,cues,catalog);
+            var accepted=Accepted(item,result,candidate,cues);
             var ids=result.Array("matches").Select(m=>m.Int("episode_id")).ToArray();
             var expectedIds=item.Array("expected_ids").Select(n=>n!.GetValue<int>()).ToArray();
             // A negative control must yield no assignment, not merely fail a title-wrapper check.
@@ -109,7 +110,7 @@ try {
             if(expected) {
                 var verification=result["grounded_verification"];
                 record["full_dialogue"]=verification.Bool("full_dialogue");
-                var requiredPasses=candidate.Episodes.Length>1?2:1;
+                var requiredPasses=RequiredPasses(item,result,candidate);
                 record["required_passes"]=requiredPasses;record["verified_passes"]=verification.Int("passes");
                 record["passed"]=record.Bool("passed")&&record.Bool("full_dialogue")&&verification.Int("passes")==requiredPasses&&
                     verification.Array("raw_audits").Select(a=>a.Int("pass")).Distinct().Count()==requiredPasses;
@@ -120,17 +121,26 @@ try {
         record["requests"]=JsonSerializer.SerializeToNode(recorder.Records,Data.Options);
         records.Add(record);Save($"cases/{id}.json",record);Save("results.json",records);
         Status("running",$"{id}: {(record.Bool("passed")?"passed":"FAILED")} in {watch.Elapsed.TotalMinutes:0.0} minutes");
-        if(!record.Bool("passed"))throw new InvalidDataException("Replay decision or evidence checks differed; inspect saved evidence before continuing.");
+        if(!record.Bool("passed")&&!fixture.Bool("continue_after_mismatch"))throw new InvalidDataException("Replay decision or evidence checks differed; inspect saved evidence before continuing.");
     }
     var positives=records.Where(r=>r.Bool("expected_accepted")).ToArray();
-    Save("summary.json",new{passed=true,cases=records.Count,positiveCases=positives.Length,negativeControls=records.Count-positives.Length,
+    bool allPassed=records.All(r=>r.Bool("passed"));
+    Save("summary.json",new{passed=allPassed,cases=records.Count,passedCases=records.Count(r=>r.Bool("passed")),positiveCases=positives.Length,negativeControls=records.Count-positives.Length,
         positiveSeconds=positives.Sum(r=>r!["seconds"]!.GetValue<double>()),
         baselinePositiveSeconds=positives.All(r=>r?["baseline_seconds"] is JsonValue)?positives.Sum(r=>r!["baseline_seconds"]!.GetValue<double>()):(double?)null,
         caseSeconds=records.Sum(r=>r!["seconds"]!.GetValue<double>()),attemptSeconds=clock.Elapsed.TotalSeconds,reusedCompletedCases=completed.Count,
         notes="Timings include completed verifier requests, not media IO or interrupted attempts. Saved CPU reference was recorded on an earlier run. No independent human ground truth is implied."});
-    Status("complete","Replay checks passed; no live data or settings changed.");
+    if(!allPassed){Environment.ExitCode=1;Status("failed","All requested replay cases completed; mismatches remain in the saved diagnostics. No live data changed.");}
+    else Status("complete","Replay checks passed; no live data or settings changed.");
 }catch(Exception ex){if(verifyOnly)Console.Error.WriteLine(ex.Message);else{Save("failure.json",new{error=ex.Message,type=ex.GetType().Name});Status("failed",ex.Message);}Environment.ExitCode=1;}
 finally{if(runtime!=null)await runtime.DisposeAsync();}
+
+bool Accepted(JsonNode item,JsonObject result,TitleCandidate candidate,IReadOnlyList<Cue> cues) {
+    ModelOutputQuality.ValidateSavedResult(result);
+    return item.Text("mode")=="identify"?result.Text("assessment")=="supported"&&result["grounded_verification"].Bool("full_dialogue")&&
+        CatalogIdentity.Supports(result["catalog_identity"],catalog,cues,result.Array("matches").Select(m=>m.Int("episode_id"))):TitleCandidates.Accepted(result,candidate,cues,catalog);
+}
+int RequiredPasses(JsonNode item,JsonObject result,TitleCandidate candidate)=>item.Text("mode")=="identify"||candidate.Episodes.Length>1||result["catalog_identity"]?["resolution"]!=null?2:1;
 
 sealed class Observer<T>(Action<T> report):IProgress<T>{public void Report(T value)=>report(value);}
 sealed class Recorder(Action<string,object> save,string attempt):DelegatingHandler(new HttpClientHandler{AllowAutoRedirect=false}) {

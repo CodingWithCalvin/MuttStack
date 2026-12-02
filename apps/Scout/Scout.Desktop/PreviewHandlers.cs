@@ -76,7 +76,8 @@ public partial class MainWindow {
   }catch(Exception ex) when(ex is IOException or ArgumentException or System.Text.Json.JsonException){System.Diagnostics.Debug.WriteLine(ex.Message);}
   currentMovePlan=null;previewHtml=null;PreviewGrid.ItemsSource=null;RefreshMoveSelection();PreviewDetails.Clear();
   PreviewSummary.Text=MoveExecutor.HasPending(report)?"An interrupted move needs reconciliation. Regenerate the preview to verify its destination.":"Generate a move preview. No current cached preview matches these results, naming settings and file locations.";
-  if(!string.IsNullOrEmpty(workspace.Preview)){workspace.Preview="";workspaces.Save(workspace);}
+  // Only discard the displayed pointer: viewing a stale preview isn't run activity.
+  workspace.Preview="";
   return false;
  }
  private static void LaunchPreviewBrowser(string html) {

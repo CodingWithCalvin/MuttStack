@@ -38,7 +38,15 @@ static class ConcurrentScoutTests {
    var store=new WorkspaceStore(Path.Combine(temp,"queued-recovery"));var queued=new RunWorkspace{Status="Queued",Library=temp};store.Save(queued);
    try{store.ArchiveRun(queued);throw new Exception("Queued archive accepted");}catch(InvalidOperationException){}
    try{store.DeleteRun(queued);throw new Exception("Queued delete accepted");}catch(InvalidOperationException){}
-   Check(store.ReadAll(true).Single().Status=="Interrupted");
+   var path=Path.Combine(store.DirectoryFor(queued),"workspace.json");
+   queued.Updated=new DateTimeOffset(2021,2,3,4,5,6,TimeSpan.Zero);
+   ScoutStorage.WriteText(path,System.Text.Json.JsonSerializer.Serialize(queued));
+   var recovered=store.ReadAll(true).Single();
+   Check(recovered.Status=="Interrupted" && recovered.Updated==queued.Updated && recovered.Events.Count==1);
+   var saved=ScoutStorage.ReadText(path);
+   Check(store.ReadAll(true).Single().Updated==queued.Updated && ScoutStorage.ReadText(path)==saved);
+   store.ArchiveRun(recovered);
+   Check(recovered.Updated>queued.Updated && store.ReadAll(includeArchived:true).Single().Archived);
   });
  }
  static void Run(Func<Task> action)=>action().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();

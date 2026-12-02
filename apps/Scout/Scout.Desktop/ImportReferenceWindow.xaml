@@ -1,0 +1,33 @@
+<Window x:Class="Scout.Desktop.ImportReferenceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Import subtitle or transcript" Width="690" Height="680" MinWidth="460" MinHeight="450"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource CanvasBrush}" Foreground="White">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="SeriesHeading" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ReferenceFilename" Grid.Row="1" Margin="0,8" TextWrapping="Wrap"/>
+        <TextBox x:Name="DialoguePreview" Grid.Row="2" IsReadOnly="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Reference dialogue"/>
+        <TextBlock Grid.Row="3" Margin="0,12,0,6" TextWrapping="Wrap"
+                   Text="Read the English dialogue and select the episode it covers. For a combined recording, select up to four consecutive episodes (Ctrl or Shift)."/>
+        <TextBox Grid.Row="4" x:Name="SearchGuide" TextChanged="SearchChanged" Margin="0,0,0,6"
+                 AutomationProperties.Name="Filter episodes by title or number" ToolTip="Filter episodes by title or number"/>
+        <ListBox Grid.Row="5" x:Name="EpisodeChoices" SelectionMode="Extended" DisplayMemberPath="Label"
+                 SelectionChanged="SelectionChanged" AutomationProperties.Name="Catalog episodes"/>
+        <ScrollViewer Grid.Row="6" VerticalScrollBarVisibility="Auto" MaxHeight="110">
+            <TextBlock x:Name="SelectionSummary" Margin="0,8" TextWrapping="Wrap"/>
+        </ScrollViewer>
+        <StackPanel Grid.Row="7" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="SkipFile" Content="Skip this file" Click="Skip" Visibility="Collapsed" Margin="0,0,8,0"/>
+            <Button x:Name="CancelImport" Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="ConfirmImport" Content="Save reference" Style="{StaticResource Primary}"
+                    IsEnabled="False" Click="Confirm"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -36,7 +36,7 @@ public sealed class OpenSubtitlesReferences(string cacheRoot,OpenSubtitlesCreden
   if(ScoutStorage.Exists(limitPath))try {
    var limit=Data.Read(limitPath);if(DateTimeOffset.TryParse(limit.Text("retry_after"),out var retry)&&retry>DateTimeOffset.UtcNow){notes.Add(limit.Text("reason")+" Retry after "+retry.ToLocalTime().ToString("g")+".");return Finish();}
   }catch(Exception ex) when(ex is IOException or InvalidDataException or JsonException or InvalidOperationException){/* Invalid local limit record does not block a fresh check. */}
-  bool complete=true;int searches=0,downloads=0,failedSeasons=0;var attempted=new HashSet<long>();
+  bool complete=true;int searches=0,downloads=0,failedSeasons=0;var attempted=new HashSet<long>();var emptySeasons=new List<int>();
   try {
    string parent=series.Provider=="tmdb"?"parent_tmdb_id":"parent_imdb_id";
    string id=series.Provider=="tmdb"?series.Id:(await SubtitleSeriesLookup.ImdbAsync(series,null,metadataHandler,ct))[2..].TrimStart('0');
@@ -61,6 +61,7 @@ public sealed class OpenSubtitlesReferences(string cacheRoot,OpenSubtitlesCreden
       break;
      }
      if(result["data"] is not JsonArray data||data.Count>1000)throw new InvalidDataException("Invalid OpenSubtitles search results.");
+     if(page==1&&data.Count==0){emptySeasons.Add(season);progress.Report($"OpenSubtitles: season {season:00} search returned no English subtitle results.");}
      pages=Math.Clamp(result.Int("total_pages",1),1,1000);
      if(result.Int("page",page)!=page)throw new InvalidDataException("OpenSubtitles returned a different results page.");
      foreach(var item in data) {
@@ -115,7 +116,9 @@ public sealed class OpenSubtitlesReferences(string cacheRoot,OpenSubtitlesCreden
     Limit(ex.Message,ex.RetryAfter??(ex.Status==HttpStatusCode.NotAcceptable?DateTimeOffset.UtcNow.AddDays(1):DateTimeOffset.UtcNow.AddMinutes(15)));
   }
   catch(Exception ex) when(ex is IOException or InvalidDataException or HttpRequestException or InvalidOperationException or ArgumentException or JsonException or OperationCanceledException){complete=false;notes.Add("OpenSubtitles lookup was unavailable; saved references were retained.");}
-  Done:ct.ThrowIfCancellationRequested();Save(complete);return Finish();
+  Done:ct.ThrowIfCancellationRequested();
+  if(emptySeasons.Count>0)notes.Add("No English subtitle search results for season(s) "+string.Join(", ",emptySeasons.Select(s=>s.ToString("00")))+". Empty searches are separate from provider errors; saved references remain available.");
+  Save(complete);return Finish();
   void Limit(string reason,DateTimeOffset retry){notes.Add(reason);var now=DateTimeOffset.UtcNow;if(retry<=now)retry=now.AddMinutes(1);if(retry>now.AddDays(2))retry=now.AddDays(2);Data.Save(limitPath,new{reason,retryAfter=retry});}
   void Save(bool finished)=>Data.Save(manifestPath,new{series,guideHash,complete=finished&&ReferenceValidation.Check(references,catalog).Rejected.Count==0,updated=DateTimeOffset.UtcNow,note=string.Join(" ",notes.Distinct()),references=references.Select(r=>r.Id)});
   SubtitleReferenceSet Finish() {

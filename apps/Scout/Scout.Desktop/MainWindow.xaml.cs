@@ -226,7 +226,6 @@ public partial class MainWindow : Window
         Status.Text=PauseNotice.Text;
     }
     private void OnClosing(object? sender,CancelEventArgs e) {
-        if(operation==null)SaveDraft();
         if(operation!=null||activeScouts.Count>0){e.Cancel=true;MessageBox.Show(this,activeScouts.Count>0?$"{activeScouts.Count} Scout(s) are active or queued. Open each active Scout and choose Pause Scout or Force stop, then wait for them to stop before closing.":pauseRequest==null?"Cancel processing and let it stop before closing.":"Choose Pause Scout to finish the current file, or Force stop to cancel it now. Close the app after it confirms that Scout has stopped.","Processing is running");}
     }
     private void Error(Exception ex){

@@ -6,7 +6,20 @@ namespace Scout.Core.Subtitles;
 internal sealed record TranscriptIndex(string[] Words,Dictionary<string,List<int>> Phrases);
 internal sealed record Overlap(double Score,double SourceCoverage,double ReferenceCoverage,int SharedPhrases,int SourceSections,int ReferenceSections);
 internal static class TranscriptComparison {
- public const string Revision="timed-rollup-v2";
+ public const string Revision="caption-formatting-v3";
+ static readonly (string Damaged,string Original)[] DamagedPunctuation=BuildPunctuationMap();
+ static (string,string)[] BuildPunctuationMap() {
+  Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+  var windows=Encoding.GetEncoding(1252);
+  return "‘’“”–—…♪♫".Select(c=>(windows.GetString(Encoding.UTF8.GetBytes(c.ToString())),c.ToString())).ToArray();
+ }
+ static string CleanCaption(string text) {
+  // Older Windows extractions decoded UTF-8 as Windows-1252. Repair known
+  // punctuation sequences only, leaving multilingual dialogue and saved evidence intact.
+  if(text.Contains('â'))
+   foreach(var (damaged,original) in DamagedPunctuation)text=text.Replace(damaged,original,StringComparison.Ordinal);
+  return Regex.Replace(text,@"\{\\[^}\n]*\}|\\[hNn]"," ");
+ }
  public static TranscriptIndex Combine(TranscriptIndex first,TranscriptIndex second) {
   var phrases=first.Phrases.ToDictionary(p=>p.Key,p=>p.Value.ToList(),StringComparer.Ordinal);
   foreach(var (key,positions) in second.Phrases) {
@@ -16,7 +29,7 @@ internal static class TranscriptComparison {
   return new(first.Words.Concat(second.Words).ToArray(),phrases);
  }
  public static TranscriptIndex Index(IEnumerable<string> lines) {
-  return IndexWords(lines.SelectMany(Words).ToArray());
+  return IndexWords(lines.SelectMany(line=>Words(CleanCaption(line))).ToArray());
  }
  static string[] Words(string line) {
    var text=Regex.Replace(line,@"<[^>]+>|\[[^\]]*\]|\([^)]*\)"," ");
@@ -24,8 +37,10 @@ internal static class TranscriptComparison {
    text=text.Normalize(NormalizationForm.FormKC).ToLowerInvariant().Replace("’","").Replace("'","");
    return Regex.Matches(text,@"[\p{L}\p{N}]+").Select(m=>m.Value).ToArray();
  }
- public static TranscriptIndex Index(IEnumerable<Cue> dialogue) {
-  var cues=dialogue.ToArray();var words=cues.Select(c=>Words(c.Text)).ToArray();var overlap=new int[cues.Length];
+ public static TranscriptIndex Index(IEnumerable<Cue> dialogue)=>IndexCues(dialogue,true);
+ internal static TranscriptIndex LegacyIndex(IEnumerable<Cue> dialogue)=>IndexCues(dialogue,false);
+ static TranscriptIndex IndexCues(IEnumerable<Cue> dialogue,bool cleanFormatting) {
+  var cues=dialogue.ToArray();var words=cues.Select(c=>Words(cleanFormatting?CleanCaption(c.Text):c.Text)).ToArray();var overlap=new int[cues.Length];
   for(int i=1;i<cues.Length;i++) {
    double gap=cues[i].Start-cues[i-1].Start;
    if(gap<=0||gap>6||words[i].SequenceEqual(words[i-1]))continue;

@@ -9,6 +9,11 @@ public static class ModelOutputQuality
     public static void ValidateSavedResult(JsonObject result)
     {
         ValidateExplanations(result);
+        if(result["catalog_identity"]?["resolution"]!=null&&result.Text("assessment")=="supported") {
+            var audit=result["grounded_verification"];
+            if(!audit.Bool("full_dialogue")||audit.Int("passes")<2||audit.Array("raw_audits").Where(a=>a.Text("scope")=="complete_dialogue").Select(a=>a.Int("pass")).Distinct().Count()<2)
+                throw new InvalidDataException("Resolved identity disagreements require two complete-dialogue recording audits.");
+        }
         if (result["verification"]?["initial_result"] is JsonObject initial) ValidateExplanations(initial);
         if (result["conflict_verification"]?["independent_result"] is JsonObject independent) ValidateExplanations(independent);
         // Rejected attempts are diagnostic history, not accepted model results.

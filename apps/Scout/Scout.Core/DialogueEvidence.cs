@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 namespace Scout.Core;
 
 public sealed record DialogueSpan(int Id,int Block,string Text);
-public sealed record EvidenceSelection(IReadOnlyList<Episode> Episodes,IReadOnlyList<int> Blocks,int TotalBlocks);
+public sealed record EvidenceSelection(IReadOnlyList<Episode> Episodes,IReadOnlyList<int> Blocks,int TotalBlocks)
+{
+    public Episode? WholeDialogueCandidate { get; init; }
+}
 
 /// <summary>Deterministic retrieval from original dialogue; never an episode assignment.</summary>
 public static class DialogueEvidence
@@ -56,7 +59,8 @@ public static class DialogueEvidence
     public static EvidenceSelection Retrieve(IReadOnlyList<Cue> cues,IReadOnlyList<Episode> catalog) {
         var blocks=DialogueMatcher.Blocks(cues);var ids=new List<int>();
         void Add(IEnumerable<Episode> values){foreach(var episode in values)if(!ids.Contains(episode.Id))ids.Add(episode.Id);}
-        Add(DialogueMatcher.Rank(cues,catalog));
+        var wholeDialogue=DialogueMatcher.Rank(cues,catalog);
+        Add(wholeDialogue);
         // Search each temporal third as well as the whole recording. Closing stories
         // and an episode with different vocabulary must remain discoverable.
         for(int part=0;part<3;part++)Add(DialogueMatcher.Rank(cues.Skip(cues.Count*part/3).Take(cues.Count*(part+1)/3-cues.Count*part/3).ToArray(),catalog).Take(2));
@@ -90,7 +94,7 @@ public static class DialogueEvidence
         }
         foreach(var index in chosen)Group([index]);
         foreach(var index in matches)Group([index-1,index,index+1]);
-        return new(episodes,selected.Order().ToArray(),blocks.Count);
+        return new(episodes,selected.Order().ToArray(),blocks.Count){WholeDialogueCandidate=wholeDialogue.FirstOrDefault()};
     }
     static HashSet<string> Words(string text)=>Regex.Matches(text.ToLowerInvariant(),@"[\p{L}]{3,}")
         .Select(m=>m.Value).Where(w=>!Stop.Contains(w)).ToHashSet();

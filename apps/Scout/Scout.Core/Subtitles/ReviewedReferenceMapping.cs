@@ -30,10 +30,14 @@ public static class ReviewedReferenceMapping
     }
     internal static ProviderLink? Find(JsonArray decisions,SubtitleReference reference,TranscriptIndex index,IReadOnlyList<Episode> catalog,SeriesIdentity series,out bool blocked) {
         blocked=false;
+        if(decisions.Count==0)return null;
+        var digest=Digest(index);
+        string? legacy=null;
+        bool SameContent(string saved)=>saved==digest||saved==(legacy??=Digest(TranscriptComparison.LegacyIndex(reference.Cues)));
         var reviews=decisions.OfType<JsonObject>().Where(d=>!d.Bool("undone")&&d.Text("series_key")==series.Key)
             .Select(d=>d["subtitle_reference_review"]).Where(r=>r!=null && r.Text("series_key")==series.Key &&
                 r!["reference"].Text("id")==reference.Id && r["reference"].Text("name")==reference.Name &&
-                r["reference"].Text("content_hash")==Digest(index)).ToArray();
+                SameContent(r["reference"].Text("content_hash"))).ToArray();
         if(reviews.Length==0)return null;
         // Conflicting reviews are held until the user undoes the obsolete one.
         var choices=reviews.Select(r=>r!.Array("episodes").Select(e=>Data.Episode(e!)).ToArray()).ToArray();

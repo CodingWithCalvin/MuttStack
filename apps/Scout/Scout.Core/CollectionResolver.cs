@@ -29,6 +29,7 @@ public static class CollectionResolver
                 staleOverride|=decision!=null&&!forced;if(forced)human=decision;
                 bool combined=MultipartEvidence.Combined(row);
                 bool bad=!forced&&((candidates.Count>1||row["reasoning"].Text("coverage")=="combined")&&!combined||row["reasoning"].Text("coverage")=="partial"&&!MultipartEvidence.Partial(row)||Subtitles.SubtitleResult.IsSubtitle(row)&&!Subtitles.SubtitleResult.Valid(row,identity:report["series_identity"]?.Deserialize<SeriesIdentity>(Data.Options)));
+                if(!forced&&GuideDialogueMatcher.IsGuide(row)&&!GuideDialogueMatcher.Valid(row,identity:report["series_identity"]?.Deserialize<SeriesIdentity>(Data.Options)))bad=true;
                 invalid|=bad;
                 bool error=row.Bool("source_changed")||row.Text("relocation_error")!=""||row.Bool("move_pending")||!forced&&(!string.IsNullOrEmpty(row.Text("error"))&&!DialogueAvailability.Unavailable(row)||row.Bool("conflict_review_pending")||row.Text("conflict_review_error")!=""||row.Bool("claim_review_pending")||row.Text("claim_review_error")!="");blocked|=error;
                 var chosen=missing||staleOverride?[]:forced?HumanResolution.Episodes(decision!):(bad||combined?candidates:candidates.Take(1)).Select(c=>Data.Episode(c!["episode"]!)).ToList();

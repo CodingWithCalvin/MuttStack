@@ -37,6 +37,8 @@ public sealed partial class DialogueMatcher {
   foreach(var episode in candidate.Episodes)GroundedVerification.RequireDescription(episode);
   if(candidate.Episodes.Any(e=>!catalog.Any(c=>c.Id==e.Id&&c.Season==e.Season&&c.Number==e.Number&&c.Title==e.Title&&c.Overview==e.Overview)))throw new InvalidDataException("The proposed episodes must belong to the current catalog snapshot.");
   var identity=await CompareCatalogIdentityAsync(cues,catalog,model,endpoint,ct);
+  if(!CatalogIdentity.Supports(identity,catalog,cues,candidate.Episodes.Select(e=>e.Id)))
+   identity=await ResolveCatalogDisagreementAsync(identity,cues,catalog,model,endpoint,ct);
   if(!CatalogIdentity.Supports(identity,catalog,cues,candidate.Episodes.Select(e=>e.Id))) {
    var held=new JsonObject{["assessment"]="uncertain",["coverage"]="unknown",["matches"]=new JsonArray(),["candidate_checks"]=new JsonArray(),["alternatives"]=new JsonArray(),
     ["summary"]=identity.Array("candidate_ids").Count>0?"Independent catalog comparison selected a different episode identity. The filename proposal was not accepted.":"The available guide descriptions do not distinguish a unique episode identity. A generic plot fit is not enough for an assignment.",
@@ -47,7 +49,7 @@ public sealed partial class DialogueMatcher {
   // provider guide statements against all original dialogue, with the same
   // extractive grounding and recording-coverage checks as full identification.
   // One ordinary candidate needs one audit; multipart proposals need two.
-  var result=await AuditSpansAsync(cues,candidate.Episodes,model,endpoint,ct,candidate.Episodes.Length>1?2:1);
+  var result=await AuditSpansAsync(cues,candidate.Episodes,model,endpoint,ct,candidate.Episodes.Length>1||identity["resolution"]!=null?2:1);
   Stamp(result);return result;
   void Stamp(JsonObject value) {
    value["catalog_identity"]=identity.DeepClone();

@@ -62,6 +62,8 @@
 <TextBlock Text="4 · Identify episodes" FontSize="17" FontWeight="SemiBold"/>
 <TextBlock Text="Once the series is identified, choose Identify episodes below. Select any files, one season, or the full show in the selection dialog. Scout downloads the episode guide and compares subtitle dialogue first." TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,10,0,8"/>
 <TextBlock x:Name="SelectionSummary" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+<WrapPanel Margin="0,10,0,0"><Button x:Name="ImportReferenceButton" Content="Import subtitles or transcripts" Click="ImportReference" ToolTip="Choose English reference files and confirm episodes from this series guide"/>
+<Button x:Name="ManageReferencesButton" Content="Manage imported references" Click="ManageReferences" Margin="8,0,0,0"/></WrapPanel>
 <TextBlock x:Name="ConnectionSummary" TextWrapping="Wrap" Margin="0,12,0,8"/><Button Content="Model settings" Tag="Settings" Click="Navigate" HorizontalAlignment="Left"/>
 <TextBlock Text="Scout uses readable subtitles to identify episodes. Files without readable dialogue are left in place as Not processed while the run continues." TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,10,0,0"/>
 </StackPanel></Border>
@@ -194,10 +196,9 @@
 <TextBlock Text="Provider access and distribution terms apply. TheTVDB: thetvdb.com · TMDB: themoviedb.org · TVmaze: tvmaze.com/api" TextWrapping="Wrap"/>
 </StackPanel></ScrollViewer></TabItem>
 <TabItem Header="Subtitles" Style="{StaticResource OutlinedTab}"><ScrollViewer Foreground="#F0F4FA" FontWeight="Normal" VerticalScrollBarVisibility="Auto"><StackPanel Margin="20">
-<TextBlock Text="SubDL" FontSize="20" FontWeight="SemiBold"/>
 <CheckBox x:Name="SubtitleMatchingEntry" Content="Match subtitle dialogue before using AI" Margin="0,8,0,10"/>
-<TextBlock Text="Subtitle searches send series identifiers; dialogue comparison runs locally. AI fallback follows your Connection settings." Style="{StaticResource Subtitle}"/>
-<TextBlock Text="Scout checks SubDL and OpenSubtitles before optional AI fallback. Saved references stay available when a provider is offline or reaches its quota. Saving credentials does not start downloads or change existing Scouts." Style="{StaticResource Subtitle}"/>
+<TextBlock Text="Scout looks for original English captions on Subtitle Cat and can compare dialogue with a verified Wikipedia episode guide. Both work without an API key." Style="{StaticResource Subtitle}"/>
+<TextBlock Text="SubDL" FontSize="20" FontWeight="SemiBold" Margin="0,16,0,0"/>
 <TextBlock Text="SubDL API key · leave blank to retain the saved key"/>
 <PasswordBox x:Name="SubdlKeyEntry" Padding="12,9" Margin="0,8,0,4" AutomationProperties.Name="SubDL API key"/>
 <TextBlock x:Name="SubdlKeyStatus" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,16"/>
@@ -214,6 +215,12 @@
 <WrapPanel><Button x:Name="OpenSubtitlesSaveButton" Content="Save OpenSubtitles credentials" Click="SaveOpenSubtitlesKey"/><Button x:Name="OpenSubtitlesRemoveLoginButton" Content="Remove account login" Click="RemoveOpenSubtitlesLogin"/><Button x:Name="OpenSubtitlesRemoveButton" Content="Remove OpenSubtitles credentials" Click="RemoveOpenSubtitlesKey"/></WrapPanel>
 <TextBlock Text="Create an API key in the API Consumers section of your opensubtitles.com profile. An optional account login uses your account's download allowance. Quotas apply; Scout caches references and shows when a limit prevents more downloads." Style="{StaticResource Subtitle}"/>
 <TextBlock Text="Credentials are encrypted for your Windows account. Fields clear after saving. Subtitle comparison stays local, and filenames alone never establish an episode match." Style="{StaticResource Subtitle}"/>
+<Separator Margin="0,16,0,16"/>
+<TextBlock Text="SubSource" FontSize="20" FontWeight="SemiBold"/>
+<TextBlock Text="API key · available in the API tab of your SubSource account"/>
+<PasswordBox x:Name="SubSourceKeyEntry" Padding="12,9" Margin="0,8,0,4" AutomationProperties.Name="SubSource API key"/>
+<TextBlock x:Name="SubSourceKeyStatus" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,16"/>
+<WrapPanel><Button x:Name="SubSourceSaveButton" Content="Save SubSource key" Click="SaveSubSourceKey"/><Button x:Name="SubSourceRemoveButton" Content="Remove SubSource key" Click="RemoveSubSourceKey"/></WrapPanel>
 </StackPanel></ScrollViewer></TabItem>
 <TabItem Header="Speech" Style="{StaticResource OutlinedTab}"><ScrollViewer Foreground="#F0F4FA" FontWeight="Normal" VerticalScrollBarVisibility="Auto"><StackPanel Margin="20">
 <TextBlock Text="Local speech recognition" FontSize="20" FontWeight="SemiBold"/>
@@ -242,6 +249,7 @@
 <Button x:Name="IdentifyNewFilesButton" Content="Identify new files" Click="IdentifyNewFiles" ToolTip="Scan the source folder and identify added videos using saved results for conflict checks" Padding="10,7" Margin="8,0,0,0"/><Button x:Name="RestartRunButton" Content="Resume Scout" Click="RestartRun" ToolTip="Reuse successful results; retry failed or unfinished files in this Scout" Padding="10,7" Margin="8,0,0,0"/><Button x:Name="ReviewIssuesButton" Content="Review issues" Click="ReviewIssues" ToolTip="Review only unresolved files and competing recordings using saved evidence" Padding="10,7" Margin="8,0,0,0"/><Button x:Name="ReanalyzeButton" Content="Reanalyze Scout" Click="ReanalyzeScout" ToolTip="Reuse saved dialogue and unchanged fingerprints; rerun analysis with the current model" Padding="10,7" Margin="8,0,0,0"/><Button x:Name="CancelButton" Click="Cancel" IsEnabled="False" HorizontalAlignment="Right" AutomationProperties.Name="Cancel processing"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource LineIcon}" Data="{StaticResource InfoIcon}" Margin="0,0,10,0"/><TextBlock x:Name="ProcessingActionText" Text="Cancel processing"/></StackPanel></Button>
 <Button x:Name="ForceStopButton" Content="Force stop" Click="ForceStop" Visibility="Collapsed" IsEnabled="False" ToolTip="Cancel the current work now. Saved results are retained; Resume Scout retries interrupted or unfinished files." AutomationProperties.Name="Force stop Scout" Padding="10,7" Margin="8,0,0,0"/>
 <Button x:Name="IdentifyButton" Content="Identify episodes with AI" Click="Identify" Padding="10,7" Margin="8,0,0,0"/><Button x:Name="PreviewButton" Content="Generate move preview" Click="GeneratePreview" Padding="10,7" Margin="8,0,0,0"/>
+<Button x:Name="FinishScoutButton" Content="Finish and Archive Scout" Click="FinishWorkspace" Visibility="Collapsed" ToolTip="Mark this Scout finished and move it to archived history. Use Show archived to reopen it." Padding="10,7" Margin="8,0,0,0"/>
 <Button x:Name="NextStepButton" Content="New Scout" Click="NextStep" Style="{StaticResource Primary}" Margin="10,0,0,0" Padding="14,8"/>
 </WrapPanel></StackPanel></Border>
 </Grid></Grid></Grid></Window>

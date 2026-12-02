@@ -227,6 +227,69 @@ static class RetrievalTests
             Check(handler.Requests.Count==4&&result.Array("matches").Single().Int("episode_id")==102&&result["prior_retrieval_audit"].Text("assessment")=="uncertain");
             Check(JsonNode.DeepEquals(result["prior_retrieval_audit"]!["compact_grounded_decision"],Keyed(held)));
         });
+        Episode[] retrievalCatalog=[episodes[0] with {Title="The Rescue"},new(202,9,1,"The Snowstorm","The skaters visit an ice rink. They lace up purple skates.")];
+        var rescueDialogue=cues.Take(2).ToArray();
+        const string endpoint="http://127.0.0.1:1234/v1/chat/completions";
+        JsonObject UnknownAudit() {
+            var audit=Audit();
+            audit["recording"]!["kind"]="unresolved";
+            audit["recording"]!["candidates"]=new JsonArray();
+            var candidate=audit["candidates"]![0]!;
+            candidate["role"]="unknown";
+            foreach(var fact in candidate.Array("statements")) {
+                fact!["verdict"]="insufficient_evidence";
+                fact["evidence"]=new JsonArray();
+            }
+            return audit;
+        }
+        test("A failed full-guide search verifies its omitted top dialogue hit against all guides",()=>{
+            foreach(bool identityAgrees in new[]{true,false}) {
+                using var handler=new Handler([Proposal(202),UnknownAudit(),UnknownAudit(),Audit(),Audit()],identityIds:[identityAgrees?101:202]);
+                using var http=new HttpClient(handler);
+                var result=new DialogueMatcher(http,new(){UseEvidenceRetrieval=true,AllowExcerptVerification=true})
+                    .ReevaluateConflictAsync(rescueDialogue,retrievalCatalog,"m",endpoint).GetAwaiter().GetResult();
+                Check(handler.Requests.Count==5&&handler.IdentityRequests.Count==1);
+                Check(result["retrieval"].Int("independent_candidate_id")==101&&result["prior_model_audit"]!.Array("candidate_checks").Single().Int("episode_id")==202);
+                foreach(var request in handler.Requests.Skip(3)) {
+                    var source=Source(request);
+                    Check(source.Text("scope")=="complete_dialogue"&&source.Array("catalog").Count==0&&
+                        source.Text("dialogue").Contains("prepares to leave")&&!source.ToJsonString().Contains("The Rescue"));
+                }
+                Check(Source(handler.IdentityRequests.Single()).Array("catalog").Count==2);
+                if(identityAgrees) {
+                    Check(result.Array("matches").Single().Int("episode_id")==101&&result["grounded_verification"].Int("passes")==2);
+                    Check(CatalogIdentity.Supports(result["catalog_identity"],retrievalCatalog,rescueDialogue,[101]));
+                }else Check(result.Array("matches").Count==0&&result.Text("assessment")=="uncertain");
+            }
+        });
+        test("The independent dialogue candidate cannot bypass insufficient or disagreeing audits",()=>{
+            foreach(bool disagree in new[]{false,true}) {
+                using var handler=new Handler([Proposal(202),UnknownAudit(),UnknownAudit(),UnknownAudit(),disagree?Audit():UnknownAudit()]);
+                using var http=new HttpClient(handler);
+                JsonObject Run()=>new DialogueMatcher(http,new(){UseEvidenceRetrieval=true})
+                    .ReevaluateConflictAsync(rescueDialogue,retrievalCatalog,"m",endpoint).GetAwaiter().GetResult();
+                if(disagree)Reject(()=>Run());
+                else {
+                    var result=Run();
+                    Check(result.Text("assessment")=="uncertain"&&result.Array("matches").Count==0&&result["retrieval"].Int("independent_candidate_id")==101);
+                }
+                Check(handler.Requests.Count==5&&handler.IdentityRequests.Count==0);
+            }
+        });
+        test("Independent retrieval skips weak mixed evidence, already-audited IDs and catalog-order defaults",()=>{
+            var mixed=UnknownAudit();
+            mixed["candidates"]![0]!["statements"]![0]!["verdict"]="supported";
+            mixed["candidates"]![0]!["statements"]![0]!["evidence"]=new JsonArray("s0");
+            foreach(var (dialogue,proposed,audit) in new[]{
+                (rescueDialogue,202,mixed),(rescueDialogue,101,UnknownAudit()),
+                (new[]{new Cue(0,"Incomprehensible gibberish."),new Cue(40,"Completely unintelligible.")},202,UnknownAudit())}) {
+                using var handler=new Handler([Proposal(proposed),audit,audit]);
+                using var http=new HttpClient(handler);
+                var result=new DialogueMatcher(http,new(){UseEvidenceRetrieval=true})
+                    .ReevaluateConflictAsync(dialogue,retrievalCatalog,"m",endpoint).GetAwaiter().GetResult();
+                Check(handler.Requests.Count==3&&result.Array("matches").Count==0&&result["retrieval"]!["independent_candidate_id"]==null);
+            }
+        });
         test("Context overflow searches every catalog partition without truncating original dialogue",()=>{
             var empty=new JsonObject{["candidates"]=new JsonArray(),["search_more"]=true};using var handler=new Handler([empty,new(),Proposal(),Proposal(102),Audit(true),Audit(true)],[2]);using var http=new HttpClient(handler);
             var result=new DialogueMatcher(http,new(){UseEvidenceRetrieval=true,AllowExcerptVerification=true}).IdentifyAsync(cues,episodes,"m","http://127.0.0.1:1234/v1/chat/completions").GetAwaiter().GetResult();
@@ -254,14 +317,14 @@ static class RetrievalTests
     static JsonNode Source(JsonObject request)=>JsonNode.Parse(request["messages"]![1].Text("content"))!;
     static void Check(bool value){if(!value)throw new Exception("Retrieval assertion failed.");}
     static void Reject(Action action){try{action();}catch(InvalidDataException){return;}throw new Exception("Expected invalid compact decision to be held.");}
-    sealed class Handler(List<JsonObject> replies,HashSet<int>? contextFailures=null):HttpMessageHandler {
+    sealed class Handler(List<JsonObject> replies,HashSet<int>? contextFailures=null,int[]? identityIds=null):HttpMessageHandler {
         public List<JsonObject> Requests=[];public List<JsonObject> IdentityRequests=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
             var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
             if(Source(body).Text("comparison_scope")=="full_catalog_identity") {
                 IdentityRequests.Add(body);
                 int count=Math.Max(1,replies[Requests.Count-1]["recording"].Array("candidates").Count);
-                var ids=replies.Take(Requests.Count).Where(r=>r["search_more"]!=null&&!r.Bool("search_more")).Reverse()
+                var ids=identityIds??replies.Take(Requests.Count).Where(r=>r["search_more"]!=null&&!r.Bool("search_more")).Reverse()
                     .SelectMany(r=>r.Array("candidates").Reverse()).Select(n=>n!.GetValue<int>()).Distinct().Take(count).Reverse().ToArray();
                 var identity=new JsonObject{["unique"]=true,["candidates"]=System.Text.Json.JsonSerializer.SerializeToNode(ids)};
                 return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=identity.ToJsonString()}})}.ToJsonString())};

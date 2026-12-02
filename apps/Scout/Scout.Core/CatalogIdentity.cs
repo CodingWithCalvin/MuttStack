@@ -13,11 +13,12 @@ public static class CatalogIdentity
             if(proof is not JsonObject p||p.Text("revision")!=Revision||!p.Bool("full_catalog")||!p.Bool("full_dialogue")||
                 p.Text("catalog_hash")!=CatalogHash(catalog)||p.Text("dialogue_hash")!=Subtitles.SubtitleResult.DialogueHash(cues))return false;
             var ids=Read(p["response"]!.AsObject(),catalog);
+            if(p["resolution"]!=null)ids=CatalogDisagreement.Validate(p["resolution"],catalog,cues);
             return ids.SequenceEqual(p.Array("candidate_ids").Select(n=>n!.GetValue<int>()));
         }catch(Exception ex) when(ex is InvalidDataException or InvalidOperationException or ArgumentException or NullReferenceException){return false;}
     }
     public static bool Supports(JsonNode? proof,IReadOnlyList<Episode> catalog,IReadOnlyList<Cue> cues,IEnumerable<int> expected)=>
-        Valid(proof,catalog,cues)&&proof!["response"].Bool("unique")&&proof.Array("candidate_ids").Count>0&&
+        Valid(proof,catalog,cues)&&proof.Array("candidate_ids").Count>0&&
         proof.Array("candidate_ids").Select(n=>n!.GetValue<int>()).SequenceEqual(expected);
 
     internal static int[] Read(JsonObject response,IReadOnlyList<Episode> catalog) {
@@ -47,11 +48,11 @@ public sealed partial class DialogueMatcher
 {
     public async Task<JsonObject> VerifyCatalogIdentityAsync(IReadOnlyList<Cue> cues,IReadOnlyList<Episode> catalog,JsonObject identity,string model,string endpoint,CancellationToken ct=default) {
         ValidateEndpoint(endpoint);ct.ThrowIfCancellationRequested();
-        if(!CatalogIdentity.Valid(identity,catalog,cues)||!identity["response"].Bool("unique")||identity.Array("candidate_ids").Count==0)
+        if(!CatalogIdentity.Valid(identity,catalog,cues)||identity.Array("candidate_ids").Count==0)
             throw new InvalidDataException("A current unique catalog comparison is required before auditing an identity.");
         var episodes=identity.Array("candidate_ids").Select(n=>catalog.Single(e=>e.Id==n!.GetValue<int>())).ToArray();
         foreach(var episode in episodes)GroundedVerification.RequireDescription(episode);
-        var result=await AuditSpansAsync(cues,episodes,model,endpoint,ct,episodes.Length>1?2:1);
+        var result=await AuditSpansAsync(cues,episodes,model,endpoint,ct,episodes.Length>1||identity["resolution"]!=null?2:1);
         result["catalog_identity"]=identity.DeepClone();return result;
     }
     private async Task<JsonObject> CompareCatalogIdentityAsync(IReadOnlyList<Cue> cues,IReadOnlyList<Episode> catalog,string model,string endpoint,CancellationToken ct) {

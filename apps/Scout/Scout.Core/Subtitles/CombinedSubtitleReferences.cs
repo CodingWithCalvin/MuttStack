@@ -3,7 +3,10 @@ namespace Scout.Core.Subtitles;
 public interface ISupplementalSubtitleReferenceSource:ISubtitleReferenceSource {
  Task<SubtitleReferenceSet> LoadAsync(SeriesIdentity series,IReadOnlyList<Episode> catalog,IReadOnlyList<SubtitleReference> existing,IProgress<string> progress,CancellationToken ct);
 }
-public sealed class CombinedSubtitleReferences(params (string Name,ISubtitleReferenceSource Source)[] sources):ISubtitleReferenceSource {
+public sealed class CombinedSubtitleReferences(params (string Name,ISubtitleReferenceSource Source)[] sources):ISubtitleReferenceSource, ISubtitleSearchScope {
+ public void PrioritizeFiles(IEnumerable<string> paths) {
+  foreach (var provider in sources.Select(s => s.Source).OfType<ISubtitleSearchScope>()) provider.PrioritizeFiles(paths);
+ }
  public async Task<SubtitleReferenceSet> LoadAsync(SeriesIdentity series,IReadOnlyList<Episode> catalog,IProgress<string> progress,CancellationToken ct) {
   var references=new List<SubtitleReference>();var notes=new List<string>();
   foreach(var (name,source) in sources) {

@@ -17,7 +17,7 @@ static class CatalogIdentityTests
         public List<JsonObject> Sources=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct) {
             var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;var source=JsonNode.Parse(body["messages"]![1].Text("content"))!.AsObject();Sources.Add(source);
-            var raw=reply(source,Sources.Count);
+            var raw=source.Text("comparison_scope")=="grounded_catalog_disagreement"?new JsonObject{["candidates"]=new JsonArray()}:reply(source,Sources.Count(s=>s.Text("comparison_scope")!="grounded_catalog_disagreement"));
             return new(HttpStatusCode.OK){Content=new StringContent(new JsonObject{["choices"]=new JsonArray(new JsonObject{["finish_reason"]="stop",["message"]=new JsonObject{["content"]=raw.ToJsonString()}})}.ToJsonString())};
         }
     }
@@ -30,7 +30,7 @@ static class CatalogIdentityTests
                 return Identity(2);
             });using var http=new HttpClient(handler);var candidate=new TitleCandidate("misleading.S01E01.Generic.Race.mkv",[Guide[0]],"fixture");
             var result=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,candidate,Guide,"m",Endpoint).GetAwaiter().GetResult();
-            Check(handler.Sources.Count==1&&result.Array("matches").Count==0&&!TitleCandidates.Accepted(result,candidate,Cues,Guide));
+            Check(handler.Sources.Count==2&&result.Array("matches").Count==0&&!TitleCandidates.Accepted(result,candidate,Cues,Guide));
             Check(CatalogIdentity.Supports(result["catalog_identity"],Guide,Cues,[2]));
         });
         test("A matching unique identity still requires original dialogue evidence",()=>{
@@ -51,7 +51,7 @@ static class CatalogIdentityTests
         test("Ambiguous model comparison cannot be upgraded into a match by a filename",()=>{
             using var handler=new Handler((_,_)=>Identity());using var http=new HttpClient(handler);
             var result=new DialogueMatcher(http).VerifyTitleCandidateAsync(Cues,new("Generic Race.mkv",[Guide[0]],"fixture"),Guide,"m",Endpoint).GetAwaiter().GetResult();
-            Check(handler.Sources.Count==1&&result.Array("matches").Count==0&&result.Text("assessment")=="uncertain");
+            Check(handler.Sources.Count==2&&result.Array("matches").Count==0&&result.Text("assessment")=="uncertain");
         });
         foreach(var invalid in new[]{Identity(999),Identity(1,1),new JsonObject{["unique"]=true,["candidates"]=new JsonArray()},new JsonObject{["candidates"]=new JsonArray(1)}})
             test("Malformed or unknown catalog comparison is rejected: "+invalid.ToJsonString(),()=>{
@@ -64,15 +64,15 @@ static class CatalogIdentityTests
             var held=matcher.VerifyTitleCandidateAsync(Cues,new("wrong hint",[Guide[1]],"fixture"),Guide,"m",Endpoint).GetAwaiter().GetResult();
             var proof=held["catalog_identity"]!.AsObject();Check(CatalogIdentity.Valid(proof,Guide,Cues));
             Cue[] changed=[Cues[0] with{Text="Different recording"},..Cues.Skip(1)];
-            Reject(()=>matcher.VerifyCatalogIdentityAsync(changed,Guide,proof,"m",Endpoint).GetAwaiter().GetResult());Check(handler.Sources.Count==1);
+            Reject(()=>matcher.VerifyCatalogIdentityAsync(changed,Guide,proof,"m",Endpoint).GetAwaiter().GetResult());Check(handler.Sources.Count==2);
             var result=matcher.VerifyCatalogIdentityAsync(Cues,Guide,proof,"m",Endpoint).GetAwaiter().GetResult();
-            Check(handler.Sources.Count==2&&result.Array("matches").Single().Int("episode_id")==1&&result["title_verification"]==null);
+            Check(handler.Sources.Count==3&&result.Array("matches").Single().Int("episode_id")==1&&result["title_verification"]==null);
         });
         test("Broad retrieval cannot accept a generic fit after a conflicting full-catalog comparison",()=>{
             using var handler=new Handler((source,n)=>source.Text("comparison_scope")=="full_catalog_identity"?Identity(2):n==1?
                 new JsonObject{["candidates"]=new JsonArray(1),["search_more"]=false}:Audit());using var http=new HttpClient(handler);
             var result=new DialogueMatcher(http,new(){UseEvidenceRetrieval=true}).IdentifyAsync(Cues,Guide,"m",Endpoint).GetAwaiter().GetResult();
-            Check(handler.Sources.Count==3&&result.Array("matches").Count==0&&result.Text("assessment")=="uncertain"&&result["identity_review"]!.Array("matches").Single().Int("episode_id")==1);
+            Check(handler.Sources.Count==4&&result.Array("matches").Count==0&&result.Text("assessment")=="uncertain"&&result["identity_review"]!.Array("matches").Single().Int("episode_id")==1);
         });
         test("Identity comparison obeys the model budget and never replaces a skipped audit",()=>{
             using var handler=new Handler((_,_)=>Identity(1));using var http=new HttpClient(handler);

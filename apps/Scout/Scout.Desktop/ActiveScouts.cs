@@ -92,15 +92,28 @@ public partial class MainWindow {
    matcher=new(http,preferences.Inference(key),EnsureAi,WorkerActivity(job));
    SubtitleMatcher? subtitleMatcher=null;
    if(preferences.UseSubtitleMatching) {
-    var cache=Path.Combine(Environment.GetEnvironmentVariable("SCOUT_SETTINGS")??Path.Combine(SettingsStore.DefaultDirectory,"UI-Trial"),"SubtitleCache");
+    var cache=SubtitleCacheRoot;
+    string? SubtitleKey(string id, string label) {
+     try { return settingsStore.ReadKey(id); }
+     catch(Exception ex) when(ex is System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or IOException or InvalidDataException or ArgumentException or InvalidOperationException) {
+      progress.Report($"{label} credentials could not be read. Scout will use available cached and imported references.");
+      return null;
+     }
+    }
+    var tmdbKey=run.SeriesIdentity?.Provider=="tmdb"?SubtitleKey("metadata|tmdb","TMDB"):null;
     OpenSubtitlesCredentials? openCredentials=null;
     try{openCredentials=OpenSubtitlesCredentials.Read(settingsStore);}
     catch(Exception ex) when(ex is System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or IOException or InvalidDataException or ArgumentException or InvalidOperationException){progress.Report("OpenSubtitles credentials could not be read; using saved OpenSubtitles references only.");}
     subtitleMatcher=new(new CombinedSubtitleReferences(
-     ("SubDL",new SubdlReferences(cache,settingsStore.ReadKey(SubtitleCredentials.Subdl),run.SeriesIdentity?.Provider=="tmdb"?settingsStore.ReadKey("metadata|tmdb"):null)),
-     ("OpenSubtitles",new OpenSubtitlesReferences(cache,openCredentials))),cache);
+     ("Imported references",new LocalSubtitleReferences(cache)),
+     ("SubDL",new SubdlReferences(cache,SubtitleKey(SubtitleCredentials.Subdl,"SubDL"),tmdbKey)),
+     ("OpenSubtitles",new OpenSubtitlesReferences(cache,openCredentials)),
+     ("SubSource",new SubSourceReferences(cache,SubtitleKey(SubtitleCredentials.SubSource,"SubSource"),tmdbKey)),
+     ("Subtitle Cat",new SubtitleCatReferences(cache,run.SelectedFiles.Append(run.Library)))),cache);
    }
-   var pipeline=new MediaPipeline(matcher,subtitles:subtitleMatcher,speech:preferences.Speech.Enabled?runCoordinator.CoordinateSpeech(new SpeechTranscriber(preferences.Speech,preferences.ModelDirectory)):null);
+   using var guideHttp=new HttpClient{Timeout=TimeSpan.FromSeconds(12)};
+   var wikiGuide=preferences.UseSubtitleMatching?new WikipediaEpisodeGuide(guideHttp,SubtitleCacheRoot):null;
+   var pipeline=new MediaPipeline(matcher,subtitles:subtitleMatcher,episodeGuide:wikiGuide,speech:preferences.Speech.Enabled?runCoordinator.CoordinateSpeech(new SpeechTranscriber(preferences.Speech,preferences.ModelDirectory)):null);
    var executor=PipelineOverride;
    var path=await Task.Run(()=>executor!=null?executor(settings,progress,token,job.Pause):pipeline.RunAsync(settings,progress,token,job.Pause),token);
    run.Report=path;run.Status="Ready for review";WorkerLog(job,"Matching complete. Results are ready; unresolved files remain available for review.");

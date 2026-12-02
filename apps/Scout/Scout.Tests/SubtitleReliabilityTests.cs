@@ -54,8 +54,19 @@ static class SubtitleReliabilityTests {
    OpenSubtitlesReferences Make()=>new(folder,new("fake-key"),()=>new Handler(r=>{requests.Add(Query(r));return Query(r).Contains("season_number=1")&&fail?new(HttpStatusCode.ServiceUnavailable):Json(Empty());}));
    var first=Make().LoadAsync(series,guide,progress,default).GetAwaiter().GetResult();
    Check(first.References.Count==0&&first.Note.Contains("season 01 unavailable")&&requests.Count==4&&requests.Last().Contains("season_number=3"));
+   Check(first.Note.Contains("No English subtitle search results for season(s) 03.")&&!first.Note.Contains("season(s) 01"));
+   Check(progress.Lines.Any(l=>l.Contains("season 03 search returned no English subtitle results"))&&!progress.Lines.Any(l=>l.Contains("season 01 search returned no English subtitle results")));
    fail=false;requests.Clear();Make().LoadAsync(series,guide,progress,default).GetAwaiter().GetResult();
    Check(requests.Count==1&&requests[0].Contains("season_number=1")&&progress.Lines.Any(l=>l.Contains("cached subtitle search")));
+  });
+  test("Successful empty season lookups remain distinct from failures when reused from cache",()=>{
+   var folder=Path.Combine(temp,"open-empty-season-status");var series=new SeriesIdentity("tmdb","123","Example");Episode[] guide=[new(1,6,1,"One")];
+   int calls=0;var progress=new Progress();
+   OpenSubtitlesReferences Make()=>new(folder,new("fake-key"),()=>new Handler(_=>{calls++;return Json(Empty());}));
+   var first=Make().LoadAsync(series,guide,progress,default).GetAwaiter().GetResult();
+   var cached=Make().LoadAsync(series,guide,progress,default).GetAwaiter().GetResult();
+   Check(calls==1&&first.References.Count==0&&cached.References.Count==0);
+   Check(first.Note.Contains("No English subtitle search results for season(s) 06.")&&cached.Note.Contains("season(s) 06.")&&!first.Note.Contains("unavailable"));
   });
   test("Successful empty search results are reused, expire, and errors never become cached misses",()=>{
    var folder=Path.Combine(temp,"search-reuse");int calls=0;var log=new Progress();

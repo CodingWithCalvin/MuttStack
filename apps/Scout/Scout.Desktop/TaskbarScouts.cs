@@ -15,7 +15,7 @@ public partial class MainWindow {
    var ids=review.Select(s=>s.Id).ToHashSet();
    var recent=history.Where(s=>!ids.Contains(s.Id)).Take(4);
    foreach(var (scout,category) in review.Select(s=>(s,"Ready for review")).Concat(recent.Select(s=>(s,"Recent Scouts")))) {
-    list.JumpItems.Add(new JumpTask {Title=scout.Name+" · "+scout.Updated.ToLocalTime().ToString("MMM d, HH:mm"),Description=scout.Status+" — "+scout.Library,
+    list.JumpItems.Add(new JumpTask {Title=scout.Name+" · "+scout.UpdatedLabel,Description=scout.Status+" — "+scout.Library,
      CustomCategory=category,ApplicationPath=exe,Arguments="--scout "+scout.Id,WorkingDirectory=Path.GetDirectoryName(exe),IconResourcePath=exe,IconResourceIndex=0});
    }
    JumpList.SetJumpList(Application.Current,list);

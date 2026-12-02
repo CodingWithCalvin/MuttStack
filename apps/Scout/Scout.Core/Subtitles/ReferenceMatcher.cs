@@ -25,7 +25,7 @@ static class ReferenceMatcher {
    // The 60-shared-sequence rule is exact: this index skips only references
    // that cannot pass the existing acceptance rule, without changing scores.
    var ranked=hits.Where(p=>p.Value>=60).Select(p=>anchors[p.Key]).Select(a=>new{a,score=TranscriptComparison.Compare(index,a.Reference.Index,common)})
-    .Where(x=>Strong(x.score)).GroupBy(x=>x.a.Link!.Key)
+    .Where(x=>Strong(x.score) && (!LocalReferenceOrder.Needed(x.a) || LocalReferenceOrder.Supported(index,x.a.Reference.Index,common))).GroupBy(x=>x.a.Link!.Key)
     .Select(g=>g.OrderByDescending(x=>x.score.Score).First()).OrderByDescending(x=>x.score.Score).ToArray();
    if(ranked.Length==0)return direct;
    var best=ranked[0];
@@ -33,7 +33,8 @@ static class ReferenceMatcher {
    if(direct!=null&&direct.Key!=best.a.Link!.Key)return null;
    if(direct!=null)return direct;
    var link=best.a.Link!;
-   return link with {Method="dialogue-link-to-provider-titled-reference",Complete=link.Complete&&!partial&&CompleteExtent(index,best.a.Reference.Index,common),EvidenceReferences=[best.a.Reference.Id]};
+   var method=LocalReferenceOrder.Needed(best.a)?LocalReferenceOrder.BridgeMethod:"dialogue-link-to-provider-titled-reference";
+   return link with {Method=method,Complete=link.Complete&&!partial&&CompleteExtent(index,best.a.Reference.Index,common),EvidenceReferences=[best.a.Reference.Id]};
   }
   var mapped=references.Select(r=>{var link=r.MappingBlocked?null:Bridge(r.Reference.Index,r.Link,r.Label?.Part>0);return r with{Link=link,MappingBlocked=r.MappingBlocked||r.Link!=null&&link==null};}).ToArray();
   var result=mapped.Select(r=>new ReferenceCandidate(r.Reference.Id,[r],r.Reference.Index,r.Link)).ToList();
@@ -72,7 +73,16 @@ static class ReferenceMatcher {
   double margin=best.Overlap.Score-(ranking.FirstOrDefault(r=>!Equivalent(r))?.Overlap.Score??0);
   bool text=Strong(best.Overlap)&&best.OrderedParts&&best.CompleteExtent&&margin>=.15;
   bool mapped=text&&best.Candidate.Link?.Complete==true;
-  string reason=!Strong(best.Overlap)?"No reference covers enough distinctive dialogue.":!best.OrderedParts?"All parts must cover substantial, separate, ordered portions; recaps/promos do not qualify.":!best.CompleteExtent?"Shared dialogue does not extend through both the recording and reference; possible partial recording.":margin<.15?"Competing dialogue references remain too close.":best.Candidate.Link==null?"Dialogue matches, but a unique provider title/ID mapping is missing or conflicting.":!best.Candidate.Link.Complete?"Only part of a provider episode is represented.":"Dialogue correspondence and a unique provider catalog mapping are supported.";
+  string reason;
+  if (!Strong(best.Overlap)) reason = "No reference covers enough distinctive dialogue.";
+  else if (!best.OrderedParts && best.Candidate.Parts.Length == 1)
+   reason = "Distinctive passages in the imported reference did not establish matching playback order across the whole recording.";
+  else if (!best.OrderedParts) reason = "All parts must cover substantial, separate, ordered portions; recaps/promos do not qualify.";
+  else if (!best.CompleteExtent) reason = "Shared dialogue does not extend through both the recording and reference; possible partial recording.";
+  else if (margin < .15) reason = "Competing dialogue references remain too close.";
+  else if (best.Candidate.Link == null) reason = "Dialogue matches, but a unique provider title/ID mapping is missing or conflicting.";
+  else if (!best.Candidate.Link.Complete) reason = "Only part of a provider episode is represented.";
+  else reason = "Dialogue correspondence and a unique provider catalog mapping are supported.";
   return new(text,mapped,reason,best,margin,ranking.Take(8).ToArray()){EquivalentReferences=ranking.Where(r=>r.Candidate.Id!=best.Candidate.Id&&Equivalent(r)).Select(r=>r.Candidate.Id).ToArray()};
  }
  internal static HashSet<string> Common(IReadOnlyList<TranscriptIndex> references,CancellationToken ct=default) {
@@ -100,7 +110,9 @@ static class ReferenceMatcher {
  static CandidateScore Score(TranscriptIndex source,ReferenceCandidate candidate,HashSet<string> common) {
   var overall=TranscriptComparison.Compare(source,candidate.Index,common);
   bool complete=CompleteExtent(source,candidate.Index,common);
-  if(candidate.Parts.Length==1)return new(candidate,overall,true,[],complete);
+  bool usesImport = candidate.Link?.Method == LocalReferenceOrder.BridgeMethod || candidate.Parts.Any(LocalReferenceOrder.Needed);
+  bool referenceOrder = !usesImport || Strong(overall) && LocalReferenceOrder.Supported(source,candidate.Index,common);
+  if(candidate.Parts.Length==1)return new(candidate,overall,referenceOrder,[],complete);
   var support=new List<PartSupport>();
   foreach(var part in candidate.Parts) {
    var index=part.Reference.Index;
@@ -113,6 +125,6 @@ static class ReferenceMatcher {
    support.Add(new(part.Reference.Id,shared.Length/(double)Math.Max(1,source.Phrases.Keys.Count(p=>!common.Contains(p))),overlap.ReferenceCoverage,shared.Length,overlap.ReferenceSections,start,end));
   }
   bool ordered=support.All(s=>s.SharedPhrases>=60&&s.SourceCoverage>=.15&&s.ReferenceCoverage>=.45&&s.ReferenceSections>=3&&s.EndFraction-s.StartFraction>=.15)&&support.Zip(support.Skip(1)).All(p=>p.First.EndFraction<p.Second.StartFraction);
-  return new(candidate,overall,ordered,support.ToArray(),complete);
+  return new(candidate,overall,ordered && referenceOrder,support.ToArray(),complete);
  }
 }

@@ -44,6 +44,13 @@ static class ConcurrentScoutDesktopTests {
    Until(()=>started.Count==2);
    Check(C<ListBox>("HistoryList").IsEnabled&&store.ReadAll().Single(r=>r.Id==runs[2].Id).Status=="Queued",
     "Two Scouts process concurrently while a third queues and history stays available");
+   var idle=store.CreateRun(runs[0].Library);idle.Status="Ready for review";
+   idle.Report=Path.Combine(store.DirectoryFor(idle),"report.json");Data.Save(idle.Report,new JsonObject{["files"]=new JsonArray()});store.Save(idle);
+   Call("OpenSavedRun",idle);window.FinishConfirmationOverride=_=>true;
+   try {Call("FinishWorkspace",new Button(),new RoutedEventArgs());}finally{window.FinishConfirmationOverride=null;}
+   Check(store.ReadAll(includeArchived:true).Single(r=>r.Id==idle.Id) is {Status:"Finished",Archived:true}&&workers.All(t=>!t.IsCompleted)&&store.ReadAll().Single(r=>r.Id==runs[2].Id).Status=="Queued",
+    "Finishing and archiving an idle Scout leaves both background workers and the queued Scout untouched");
+   Call("OpenSavedRun",runs[2]);
    Call("Cancel",new Button(),new RoutedEventArgs());Until(()=>workers[2].IsCompleted);
    workers[2].GetAwaiter().GetResult();
    Check(store.ReadAll().Single(r=>r.Id==runs[2].Id).Status=="Paused"&&started.Count==2&&!workers[0].IsCompleted&&!workers[1].IsCompleted,

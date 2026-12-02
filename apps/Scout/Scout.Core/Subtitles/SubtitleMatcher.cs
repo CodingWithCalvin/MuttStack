@@ -4,6 +4,9 @@ namespace Scout.Core.Subtitles;
 
 public sealed record SubtitleAttempt(JsonObject Details,JsonObject? Result);
 public sealed class SubtitleMatcher(ISubtitleReferenceSource source,string cacheRoot) {
+ public void PrioritizeFiles(IEnumerable<string> paths) {
+  if (source is ISubtitleSearchScope scoped) { scoped.PrioritizeFiles(paths); scope=null; }
+ }
  JsonArray reviews=[];
  public void UseReviewedReferences(JsonObject report) {reviews=report.Array("human_resolutions").DeepClone().AsArray();scope=null;}
  string? scope;List<ReferenceCandidate> candidates=[];HashSet<string> common=[];string note="",referenceHash="";
@@ -21,13 +24,14 @@ public sealed class SubtitleMatcher(ISubtitleReferenceSource source,string cache
     // A reviewed identity cannot silently override a conflicting titled identity.
     blocked|=titleConflict||direct!=null&&reviewed!=null&&direct.Key!=reviewed.Key;
     var link=blocked?null:reviewed??direct;
-    return new MappedReference(new(r.Id,series.Name,r.Name,r.Url,index),r.Archive,r.Season,TitleMapping.Label(r.Name),link,blocked);
+    var label=r.Imported is null?TitleMapping.Label(r.Name):null;
+    return new MappedReference(new(r.Id,series.Name,r.Name,r.Url,index),r.Archive,r.Season,label,link,blocked);
    }).ToArray();
    common=ReferenceMatcher.Common(refs.Select(r=>r.Reference.Index).ToArray(),ct);
    candidates=ReferenceMatcher.Candidates(refs,common,ct);ct.ThrowIfCancellationRequested();
    referenceHash=CollectionResolver.Hash(JsonSerializer.Serialize(loaded.References.OrderBy(r=>r.Id),Data.Options));note=string.Join(" ",new[]{loaded.Note,validated.Note}.Where(n=>n.Length>0));scope=current;
   }
-  var cacheKey=CollectionResolver.Hash(JsonSerializer.Serialize(new{SubtitleResult.Version,comparisonRevision=TranscriptComparison.Revision,multipartRevision=11,sourceName=sourceContext==null?null:Path.GetFileName(sourceContext.Name),referenceValidationRevision=ReferenceValidation.Revision,current,referenceHash,cues},Data.Options));
+  var cacheKey=CollectionResolver.Hash(JsonSerializer.Serialize(new{SubtitleResult.Version,comparisonRevision=TranscriptComparison.Revision,multipartRevision=12,sourceName=sourceContext==null?null:Path.GetFileName(sourceContext.Name),referenceValidationRevision=ReferenceValidation.Revision,current,referenceHash,cues},Data.Options));
   var path=Path.Combine(cacheRoot,"decisions",cacheKey+".json");
   if(ScoutStorage.Exists(path))try {
    var saved=Data.Read(path);var savedResult=saved["result"] as JsonObject;
@@ -71,6 +75,7 @@ public static class SubtitleResult {
  }
  public static string UnresolvedStatus(JsonObject? details) {
   if(details==null||details.Bool("accepted"))return "Unresolved";
+  if(details.Text("reason").StartsWith("Distinctive passages in the imported reference",StringComparison.Ordinal))return "Reference playback order unresolved";
   if(details.Text("reason").StartsWith("Shared dialogue does not extend",StringComparison.Ordinal)||details.Text("reason").StartsWith("Only part of",StringComparison.Ordinal)||details.Text("reason").StartsWith("All parts must cover",StringComparison.Ordinal))return "Partial subtitle correspondence";
   if(details.Bool("text_supported")||details.Text("reason").StartsWith("Dialogue matches,",StringComparison.Ordinal))return "Subtitle matched — episode identity unresolved";
   if(details.Text("reason").Contains("unavailable",StringComparison.OrdinalIgnoreCase))return "Subtitle lookup unavailable";
@@ -80,9 +85,14 @@ public static class SubtitleResult {
  }
  public static string FallbackSummary(JsonObject details) {
   var reason=details.Text("reason","No supported subtitle assignment.");
-  if(details["best"] is not JsonObject best||best["overlap"] is not JsonObject overlap)return reason;
-  return UnresolvedStatus(details)+". "+reason+$" Best reference: {best.Text("name")} · source sequences {overlap["source_coverage"]!.GetValue<double>():P0}, reference sequences {overlap["reference_coverage"]!.GetValue<double>():P0}"+
+  var summary=UnresolvedStatus(details)+". "+reason;
+  if(!HasMeaningfulReference(details)||details["best"] is not JsonObject best||best["overlap"] is not JsonObject overlap)return summary;
+  return summary+$" Reference requiring review: {best.Text("name")} · source sequences {overlap["source_coverage"]!.GetValue<double>():P0}, reference sequences {overlap["reference_coverage"]!.GetValue<double>():P0}"+
    (best["link"]==null?" · no verified provider-title mapping.":".");
+ }
+ public static bool HasMeaningfulReference(JsonObject details) {
+  try {return details["best"]?["overlap"]?.Deserialize<Overlap>(Data.Options) is {} score&&ReferenceMatcher.Strong(score);}
+  catch(Exception ex) when(ex is JsonException or InvalidOperationException or ArgumentException){return false;}
  }
  public const string Version="subtitle-provider-v1";
  public static string CatalogHash(IReadOnlyList<Episode> catalog)=>CollectionResolver.Hash(JsonSerializer.Serialize(catalog.OrderBy(e=>e.Id),Data.Options));

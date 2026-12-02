@@ -14,6 +14,9 @@ public partial class MainWindow
     private bool restoringSetup;
     private void PersistSetup() {
         if(restoringSetup||openingWorkspace||workspace==null||ShowProvider==null)return;
+        var previous=workspace.ReadSetup();
+        var candidateKey=(ShowChoices.SelectedItem as ShowCandidate)?.Series.Key??previous.CandidateKey;
+        if(previous.MetadataProvider==SelectedMetadataProvider && previous.CandidateKey==candidateKey)return;
         var setup=workspace.RestoreSetup();setup.Mode="discover";
         if(workspace.Status=="Draft"&&setup.MetadataProvider!=SelectedMetadataProvider) {
             setup.MetadataProvider=SelectedMetadataProvider;
@@ -58,7 +61,7 @@ public partial class MainWindow
         restoringSetup=true;
         try {
             discoveryRun=workspace?.Id;ShowCandidatePanel.Visibility=Visibility.Collapsed;ShowChoices.ItemsSource=null;ShowEvidence.Clear();ShowDiscoveryStatus.Text="Find the series from file hints, then confirm it or ask AI to check.";
-            var setup=workspace?.RestoreSetup()??new ScoutSetup();
+            var setup=workspace?.ReadSetup()??new ScoutSetup();
             ShowProvider.SelectedIndex=setup.MetadataProvider switch{"tmdb"=>1,"tvmaze"=>2,_=>0};
             if(workspace==null)return;
             var path=Path.Combine(workspaces.DirectoryFor(workspace),"discovery.json");
