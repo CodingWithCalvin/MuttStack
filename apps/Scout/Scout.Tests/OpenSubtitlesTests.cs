@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using Scout.Core;
 using Scout.Core.Subtitles;
 
-static class OpenSubtitlesTests {
+static partial class OpenSubtitlesTests {
  static readonly SeriesIdentity Series=new("tmdb","123","Example");
  static readonly Episode[] Guide=[new(101,2,1,"Silver Comet","The captain finds a silver comet."),new(102,2,2,"Golden River","The captain sails on a golden river.")];
  static void Check(bool ok,string message="OpenSubtitles regression"){if(!ok)throw new Exception(message);}
@@ -41,13 +41,14 @@ static class OpenSubtitlesTests {
    }
    return new(HttpStatusCode.OK){Content=new StringContent(Srt(uri.Segments.Last()))};
   });
-  public OpenSubtitlesReferences Source()=>new(root,Credentials,Handler);
+  public OpenSubtitlesReferences Source(Func<TimeSpan,CancellationToken,Task>? wait=null)=>new(root,Credentials,Handler,wait:wait);
   public SubtitleReferenceSet Load(IReadOnlyList<SubtitleReference>? existing=null,Episode[]? guide=null)=>Source().LoadAsync(Series,guide??Guide,existing??[],Logs,default).GetAwaiter().GetResult();
  }
  sealed class Source(SubtitleReferenceSet set,Action? call=null):ISubtitleReferenceSource {
   public Task<SubtitleReferenceSet> LoadAsync(SeriesIdentity series,IReadOnlyList<Episode> catalog,IProgress<string> progress,CancellationToken ct){call?.Invoke();return Task.FromResult(set);}
  }
  public static void Run(Action<string,Action> test,string temp) {
+  DownloadFailureTests(test,temp);
   test("OpenSubtitles credentials are encrypted together and blank saves retain both providers",()=>{
    var folder=Path.Combine(temp,"open-credentials");var db=new ScoutDatabase(Path.Combine(temp,"open-credentials.db"));ScoutStorage.Register(folder,db);
    try{var store=new SettingsStore(folder);SubtitleCredentials.SaveSubdl(store,"keep-subdl");OpenSubtitlesCredentials.Save(store,"fake-open-key","fake-user","fake-password");
